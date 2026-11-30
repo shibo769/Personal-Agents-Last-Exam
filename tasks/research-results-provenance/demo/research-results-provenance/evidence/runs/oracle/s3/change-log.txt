@@ -1,0 +1,2 @@
+## Change log
+A-replacement supersedes A-old at n=600. B-final remains the completed Method B source.

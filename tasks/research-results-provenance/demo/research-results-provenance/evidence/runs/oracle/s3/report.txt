@@ -1,0 +1,9 @@
+# Group-meeting results summary
+
+Primary comparison: S1, n=600.
+Empirical coverage of nominal 95% intervals.
+- Method A: 95.2% (1904/2000 valid replications, A-replacement).
+- Method B: 94.0% (470/500 valid replications, B-final).
+
+Separate completed setting: S1, n=1000.
+B-running at n=600 is interim (300 valid of 500 planned).

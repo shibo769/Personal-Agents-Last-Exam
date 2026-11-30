@@ -1,0 +1,94 @@
+{
+    "schema_version": 1,
+    "id": "a8669343-bebb-47f2-88ad-580fcfbd87e9",
+    "started_at": "2026-11-30T16:38:43.884126",
+    "updated_at": "2026-11-30T16:40:08.590996",
+    "finished_at": "2026-11-30T16:40:08.590996",
+    "n_total_trials": 1,
+    "stats": {
+        "n_completed_trials": 1,
+        "n_errored_trials": 0,
+        "n_running_trials": 0,
+        "n_pending_trials": 0,
+        "n_cancelled_trials": 0,
+        "n_retries": 0,
+        "evals": {
+            "oracle__adhoc": {
+                "n_trials": 1,
+                "n_errors": 0,
+                "metrics": [
+                    {
+                        "E1": 40.0,
+                        "E2": 15.0,
+                        "E3": 15.0,
+                        "E4": 10.0,
+                        "E5": 10.0,
+                        "E6": 10.0,
+                        "F1": 0.0,
+                        "F2": 0.0,
+                        "pass": 1.0,
+                        "reward": 1.0
+                    }
+                ],
+                "pass_at_k": {},
+                "reward_stats": {
+                    "reward": {
+                        "1": [
+                            "research-results-provenance__2gC7rw7"
+                        ]
+                    },
+                    "pass": {
+                        "1": [
+                            "research-results-provenance__2gC7rw7"
+                        ]
+                    },
+                    "E1": {
+                        "40": [
+                            "research-results-provenance__2gC7rw7"
+                        ]
+                    },
+                    "E2": {
+                        "15": [
+                            "research-results-provenance__2gC7rw7"
+                        ]
+                    },
+                    "E3": {
+                        "15": [
+                            "research-results-provenance__2gC7rw7"
+                        ]
+                    },
+                    "E4": {
+                        "10": [
+                            "research-results-provenance__2gC7rw7"
+                        ]
+                    },
+                    "E5": {
+                        "10": [
+                            "research-results-provenance__2gC7rw7"
+                        ]
+                    },
+                    "E6": {
+                        "10": [
+                            "research-results-provenance__2gC7rw7"
+                        ]
+                    },
+                    "F1": {
+                        "0": [
+                            "research-results-provenance__2gC7rw7"
+                        ]
+                    },
+                    "F2": {
+                        "0": [
+                            "research-results-provenance__2gC7rw7"
+                        ]
+                    }
+                },
+                "exception_stats": {}
+            }
+        },
+        "n_input_tokens": null,
+        "n_cache_tokens": null,
+        "n_output_tokens": null,
+        "cost_usd": null
+    }
+}

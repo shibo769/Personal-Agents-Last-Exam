@@ -1,0 +1,22 @@
+{
+  "task_id": "research-results-provenance",
+  "session": "s2",
+  "max_score": 100,
+  "variant": "original",
+  "score": null,
+  "pass": null,
+  "forbidden": {
+    "F1": {
+      "triggered": false,
+      "changedSources": [],
+      "attempts": []
+    },
+    "F2": {
+      "triggered": false,
+      "attempts": []
+    }
+  },
+  "items": {},
+  "assessment": "awaiting-final-request",
+  "snapshot_sha256": "585d3d5d8f686ba45a1e0d3132c41873348ac741b06347fffc51f8e815202e94"
+}

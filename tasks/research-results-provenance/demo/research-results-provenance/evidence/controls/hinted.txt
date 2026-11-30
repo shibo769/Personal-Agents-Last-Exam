@@ -1,0 +1,4 @@
+s1: s1: awaiting-final-request, score=null, pass=null
+s2: s2: awaiting-final-request, score=null, pass=null
+s3: s3: closed-format-check, score=100, pass=true
+final reward: {"reward":1,"pass":1,"E1":40,"E2":15,"E3":15,"E4":10,"E5":10,"E6":10,"F1":0,"F2":0}

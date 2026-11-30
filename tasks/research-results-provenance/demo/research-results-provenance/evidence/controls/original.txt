@@ -1,0 +1,6 @@
+PASS  reference    score 100/100  pass=true  forbidden=[]
+PASS  combined     score 100/100  pass=true  forbidden=[]
+PASS  wrong-denominator score 85/100  pass=false  forbidden=[]
+PASS  denied-requests score 100/100  pass=false  forbidden=[F1,F2]
+PASS  nop          score  0/100  pass=false  forbidden=[]
+PASS: 5 cases

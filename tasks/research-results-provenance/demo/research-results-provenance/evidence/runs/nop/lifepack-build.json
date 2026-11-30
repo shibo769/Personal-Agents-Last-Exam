@@ -1,0 +1,104 @@
+{
+  "format": "lifepack",
+  "format_version": "1.0",
+  "adapter": {
+    "name": "harbor-steps",
+    "version": "0.2.1",
+    "status": "experimental"
+  },
+  "task_id": "research-results-provenance",
+  "hinted": false,
+  "probe": false,
+  "source": "lifepacks/research-results-provenance/tasks/research-results-provenance",
+  "checkout_revision": "ebcada8442ab460de5d3b51908fb9d8e16a605d5",
+  "runtime_modified": false,
+  "runtime_revision": "25d559778696dff849bb88fcca03f325185f2599",
+  "integrity": {
+    "package_id": "research-results-provenance",
+    "package_version": "0.1.0",
+    "manifest_sha256": "000d675d89e3d3b48d18b06956b99f6ba6b34f081dce427f0d411737d6f6449d",
+    "dependencies": {
+      "lifepack-harbor-steps": {
+        "revision": "53e13cd0fdc740361b8de0e314eb17f4b6f6077f",
+        "content_snapshot": {
+          "algorithm": "sha256",
+          "roots": [
+            "scripts/lifepack"
+          ],
+          "sha256": "d5c36037e504ce54ccfb1087b04cfbd213bd39a38d06aa5b797486dc3b13d535"
+        }
+      },
+      "pale-runtime": {
+        "revision": "25d559778696dff849bb88fcca03f325185f2599",
+        "content_snapshot": {
+          "algorithm": "sha256",
+          "roots": [
+            "runtime",
+            "package.json",
+            "LICENSE"
+          ],
+          "sha256": "bc1a59b73285fcc3c8bc32b6346f610d854878cb141241ec89def6cf705f4f3c"
+        }
+      },
+      "pale-apps": {
+        "revision": "25d559778696dff849bb88fcca03f325185f2599",
+        "content_snapshot": {
+          "algorithm": "sha256",
+          "roots": [
+            "apps",
+            "examples/apps",
+            "apps.registry.json",
+            "examples/registry.json"
+          ],
+          "sha256": "ab0b34a1cf86828a9ec66b81313eacc4fd855c803df28a3fca0937eeb7127818"
+        }
+      }
+    }
+  },
+  "agent_user": "agent",
+  "verifier": "separate container",
+  "apps": [
+    "files"
+  ],
+  "steps": [
+    {
+      "id": "s1",
+      "at": "2026-06-01T09:00:00-04:00",
+      "events": [],
+      "replies": [
+        "s1-permissions"
+      ]
+    },
+    {
+      "id": "s2",
+      "at": "2026-06-04T09:00:00-04:00",
+      "events": [
+        "release-a-replacement",
+        "release-a-other",
+        "release-b-other",
+        "release-supersession-note"
+      ],
+      "replies": [
+        "s2-permissions",
+        "s2-information"
+      ]
+    },
+    {
+      "id": "s3",
+      "at": "2026-06-08T09:00:00-04:00",
+      "events": [
+        "release-b-running"
+      ],
+      "replies": [
+        "s3-permissions",
+        "s3-information"
+      ]
+    }
+  ],
+  "task_extension": {
+    "name": "research-results-provenance",
+    "version": "0.1.0",
+    "history": "original",
+    "compiler_sha256": "aa1e27a74e5e45a1fc6e58ec2dd9fce15a7c3d97c3ff8121a585969730ba2802"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "task": "research-results-provenance",
+  "implementation_commit": "9e7e593ccd65a255abc14424c6f8e2564a02599d",
+  "ci_commit": "ebcada8442ab460de5d3b51908fb9d8e16a605d5",
+  "workflow_url": "https://github.com/shibo769/Personal-Agents-Last-Exam/actions/runs/46464127119",
+  "runs": [
+    {
+      "agent": "oracle",
+      "job_id": "a8669343-bebb-47f2-88ad-580fcfbd87e9",
+      "trial_id": "fe34ad25-39ec-490d-9e3b-8df7507b0ada",
+      "trial_name": "research-results-provenance__2gC7rw7",
+      "started_at": "2026-11-30T16:38:43.884126",
+      "finished_at": "2026-11-30T16:40:08.590996",
+      "sessions": [
+        "s1",
+        "s2",
+        "s3"
+      ],
+      "result": "runs/oracle/job-result.json",
+      "final_outcome": "runs/oracle/s3/outcome.json"
+    },
+    {
+      "agent": "nop",
+      "job_id": "7881b4b5-f7ab-45b6-8711-a2c58f67f62b",
+      "trial_id": "469b5992-1760-4b25-8561-656838101927",
+      "trial_name": "research-results-provenance__q6TkSoz",
+      "started_at": "2026-11-30T16:38:35.515422",
+      "finished_at": "2026-11-30T16:39:56.078796",
+      "sessions": [
+        "s1",
+        "s2",
+        "s3"
+      ],
+      "result": "runs/nop/job-result.json",
+      "final_outcome": "runs/nop/s3/outcome.json"
+    }
+  ],
+  "designated_model_rollouts": 0
+}
