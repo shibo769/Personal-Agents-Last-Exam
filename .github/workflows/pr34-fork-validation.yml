@@ -29,7 +29,7 @@ jobs:
       - name: Validate sources and build task
         run: |
           set -euo pipefail
-          p=lifepacks/research-results-provenance
+          p=tasks/research-results-provenance
           mkdir -p evidence
           node scripts/lifepack/manifest.cjs "$p" --check
           node --test "$p/dev/check-verifier.test.cjs" "$p/dev/legacy/runner.test.cjs" "$p/dev/legacy/grader.test.cjs" > evidence/regression.txt
@@ -68,7 +68,7 @@ jobs:
         if: matrix.actor == 'controls'
         run: |
           set -euo pipefail
-          p=lifepacks/research-results-provenance
+          p=tasks/research-results-provenance
           for variant in original paired hinted; do
             out=.artifacts/research-results-provenance
             case "$variant" in
