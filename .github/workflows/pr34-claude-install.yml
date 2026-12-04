@@ -1,0 +1,51 @@
+name: PALE 34 Claude Code installation check
+on:
+  push:
+    branches: [validation/pr34-claude-install]
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install 'harbor==0.27.0'
+      - name: Compile and verify the proposed batch inputs
+        run: |
+          set -euo pipefail
+          p=lifepacks/research-results-provenance
+          node "$p/authoring/build.cjs" .artifacts/original
+          node "$p/authoring/check-build.cjs" .artifacts/original
+          node "$p/authoring/build.cjs" .artifacts/hinted --hinted
+          node "$p/authoring/check-build.cjs" .artifacts/hinted
+      - name: Install the exact harness without running the agent
+        run: |
+          set -euo pipefail
+          unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
+          harbor run -p .artifacts/original -a claude-code -m claude-opus-5-5 \
+            --ak version=2.1.332 --install-only --allow-environment-host downloads.claude.ai \
+            --allow-environment-host deb.debian.org --jobs-dir .artifacts/jobs --job-name install
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path('.artifacts/jobs/install')
+          stats = json.loads((root / 'result.json').read_text())['stats']
+          assert stats['n_errored_trials'] == 0
+          assert stats['n_completed_trials'] == 1
+          assert json.loads((root / 'config.json').read_text())['install_only'] is True
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pa34-install-only
+          path: .artifacts/jobs/
+          if-no-files-found: warn
