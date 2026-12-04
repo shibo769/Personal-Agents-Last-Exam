@@ -1,0 +1,92 @@
+name: Validate PR 34 LifePack in contributor fork
+on:
+  push:
+    branches: [validation/pr34-harbor-dec03]
+permissions:
+  contents: read
+jobs:
+  harbor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        actor: [oracle, nop, controls]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        if: matrix.actor != 'controls'
+        with:
+          python-version: '3.13'
+      - name: Install pinned runner
+        if: matrix.actor != 'controls'
+        run: python -m pip install 'harbor==0.27.0'
+      - name: Validate sources and build task
+        run: |
+          set -euo pipefail
+          p=lifepacks/research-results-provenance
+          mkdir -p evidence
+          node scripts/lifepack/manifest.cjs "$p" --check
+          node "$p/authoring/check-evidence.cjs" > evidence/replayed.txt
+          node --test "$p/dev/check-verifier.test.cjs" "$p/dev/legacy/runner.test.cjs" "$p/dev/legacy/grader.test.cjs" > evidence/regression.txt
+          node "$p/authoring/build.cjs" .artifacts/research-results-provenance
+          node "$p/authoring/check-build.cjs" .artifacts/research-results-provenance | tee evidence/compile.txt
+          cp .artifacts/research-results-provenance/lifepack-build.json evidence/build.json
+      - name: Run three Harbor sessions
+        if: matrix.actor != 'controls'
+        env:
+          ACTOR: ${{ matrix.actor }}
+        run: |
+          set -euo pipefail
+          harbor --version | tee evidence/harbor-version.txt
+          docker version --format '{{.Server.Version}}' > evidence/docker-version.txt
+          docker compose version > evidence/compose-version.txt
+          harbor run -p .artifacts/research-results-provenance -a "$ACTOR" --jobs-dir evidence/jobs --job-name "$ACTOR"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          name = os.environ['ACTOR']
+          folder = Path('evidence/jobs') / name
+          stats = json.loads((folder / 'result.json').read_text())['stats']
+          assert stats['n_completed_trials'] == 1 and stats['n_errored_trials'] == 0
+          (steps,) = folder.glob('*/steps')
+          for i in range(1, 4):
+              v = steps / f's{i}' / 'verifier'
+              outcome = json.loads((v / 'outcome.json').read_text())
+              snapshot = json.loads((v / 'state.json').read_text())
+              assert snapshot['session']['opened'] == [f's{j}' for j in range(1, i + 1)]
+              assert outcome['score'] == (None if i < 3 else 100 if name == 'oracle' else 0)
+              if i == 3:
+                  assert outcome['pass'] == (name == 'oracle')
+              print(name, i, outcome['assessment'], outcome['score'])
+          PY
+      - name: Exercise controls and the alternative history
+        if: matrix.actor == 'controls'
+        run: |
+          set -euo pipefail
+          p=lifepacks/research-results-provenance
+          for variant in original paired hinted; do
+            out=.artifacts/research-results-provenance
+            case "$variant" in
+              paired) out="$out.paired"; node "$p/authoring/build.cjs" "$out" --counterfactual ;;
+              hinted) out="$out.hinted"; node "$p/authoring/build.cjs" "$out" --hinted ;;
+            esac
+            node "$p/authoring/check-build.cjs" "$out" | tee "evidence/$variant-build.txt"
+            if [ "$variant" = hinted ]; then
+              node scripts/lifepack/local-run.cjs "$out" --agent oracle | tee "evidence/$variant.txt"
+            else
+              node scripts/lifepack/local-run.cjs "$out" --check | tee "evidence/$variant.txt"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr34-${{ matrix.actor }}
+          path: evidence/
+          include-hidden-files: true
+          if-no-files-found: warn
