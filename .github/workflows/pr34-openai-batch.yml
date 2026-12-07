@@ -1,0 +1,115 @@
+name: PALE 34 remaining fixed-budget rollouts
+
+on:
+  push:
+    branches: [validation/pr34-openai-batch]
+    paths: [.github/workflows/pr34-openai-batch.yml]
+permissions:
+  contents: read
+
+jobs:
+  rollout:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - {name: unhinted-2, hint: false}
+          - {name: unhinted-3, hint: false}
+          - {name: unhinted-4, hint: false}
+          - {name: unhinted-5, hint: false}
+          - {name: hinted-1, hint: true}
+    env:
+      TRIAL_NAME: ${{ matrix.name }}
+      TRIAL_HINTED: ${{ matrix.hint }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Prepare the frozen task and pinned harness
+        run: |
+          set -euo pipefail
+          package=lifepacks/research-results-provenance
+          node scripts/lifepack/manifest.cjs "$package" --check
+          build_args=()
+          if [ "$TRIAL_HINTED" = true ]; then build_args+=(--hinted); fi
+          node "$package/authoring/build.cjs" .artifacts/task "${build_args[@]}"
+          node "$package/authoring/check-build.cjs" .artifacts/task
+          printf '\nRUN npm install --global --no-audit --no-fund @openai/codex@0.174.0 && codex --version\n' >> .artifacts/task/environment/Dockerfile
+          python -m pip install 'harbor==0.27.0'
+          mkdir -p evidence
+          cp .artifacts/task/lifepack-build.json evidence/build.json
+          cp .artifacts/task/environment/Dockerfile evidence/Dockerfile
+          {
+            git rev-parse HEAD
+            harbor --version
+            docker version --format '{{.Server.Version}}'
+          } > evidence/versions.txt
+      - name: Run independent ${{ matrix.name }} trial
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          harbor run -p .artifacts/task -a codex -m openai/gpt-6.2-astra \
+            --ak version=0.174.0 --ak skip_install=true --ak reasoning_effort=high \
+            --ak web_search=disabled --allow-agent-host api.openai.com \
+            --jobs-dir evidence/jobs --job-name "$TRIAL_NAME"
+          python - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          root = Path("evidence/jobs") / os.environ["TRIAL_NAME"]
+          stats = json.loads((root / "result.json").read_text())["stats"]
+          if stats["n_completed_trials"] == 1 and not stats["n_errored_trials"]:
+              raise SystemExit(0)
+          trials = list(root.glob("*/result.json"))
+          if len(trials) == 1:
+              trial = json.loads(trials[0].read_text())
+              steps = trial.get("step_results", [])
+              if [s["step_name"] for s in steps] == ["s1", "s2", "s3"]:
+                  path = trials[0].parent / "steps/s3/verifier"
+                  outcome_file = path / "outcome.json"
+                  state_file = path / "state.json"
+                  error = steps[-1].get("exception_info") or {}
+                  if (outcome_file.is_file() and state_file.is_file()
+                          and error.get("exception_type") == "RewardFileNotFoundError"
+                          and all((s.get("agent_result") or {}).get("n_output_tokens") for s in steps)
+                          and not any(s.get("exception_info") for s in steps[:2])):
+                      outcome = json.loads(outcome_file.read_text())
+                      digest = hashlib.sha256(state_file.read_bytes()).hexdigest()
+                      if outcome["assessment"] == "review-required" and digest == outcome["snapshot_sha256"]:
+                          print("Model completed all sessions. Final snapshot retained for independent review.")
+                          raise SystemExit(0)
+          raise SystemExit("Harbor recorded a harness or provider failure. Inspect the archived attempt.")
+          PY
+      - name: Check evidence for credential material
+        id: check-evidence
+        if: always()
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python - <<'PY'
+          import base64, os, sys
+          from pathlib import Path
+          key = os.environ["OPENAI_API_KEY"].encode()
+          encodings = (key, base64.b64encode(key), base64.urlsafe_b64encode(key))
+          if not key:
+              sys.exit("Credential not configured")
+          for file in Path("evidence").rglob("*"):
+              if file.is_file() and any(item in file.read_bytes() for item in encodings):
+                  sys.exit("Evidence includes credential material and was excluded from upload")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.check-evidence.outcome == 'success'
+        with:
+          name: pr34-openai-${{ matrix.name }}
+          path: evidence/
+          if-no-files-found: error
