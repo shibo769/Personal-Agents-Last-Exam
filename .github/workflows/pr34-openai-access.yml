@@ -1,4 +1,4 @@
-name: PALE 34 OpenAI access and Codex install
+name: PALE 34 Codex preflight and first rollout
 
 on:
   push:
@@ -61,17 +61,14 @@ jobs:
           node "$package/authoring/check-build.cjs" .artifacts/original
           node "$package/authoring/build.cjs" .artifacts/hinted --hinted
           node "$package/authoring/check-build.cjs" .artifacts/hinted
+          printf '\nRUN npm install --global --no-audit --no-fund @openai/codex@0.174.0 && codex --version\n' >> .artifacts/original/environment/Dockerfile
       - name: Install Harbor and preflight pinned Codex
         run: |
           set -euo pipefail
           python -m pip install 'harbor==0.27.0'
           unset OPENAI_API_KEY CODEX_API_KEY CODEX_AUTH_JSON_PATH CODEX_FORCE_AUTH_JSON
           harbor run -p .artifacts/original -a codex -m openai/gpt-6.2-astra \
-            --ak version=0.174.0 --ak web_search=disabled --install-only \
-            --allow-environment-host raw.githubusercontent.com \
-            --allow-environment-host nodejs.org \
-            --allow-environment-host registry.npmjs.org \
-            --allow-environment-host deb.debian.org \
+            --ak version=0.174.0 --ak skip_install=true --ak web_search=disabled --install-only \
             --jobs-dir .artifacts/jobs --job-name install
           python - <<'PY'
           import json
@@ -88,3 +85,74 @@ jobs:
           name: pr34-codex-install-only
           path: .artifacts/jobs/
           if-no-files-found: ignore
+
+  unhinted-1:
+    needs: [model-access, install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Prepare the frozen unhinted task and pinned harness
+        run: |
+          set -euo pipefail
+          package=lifepacks/research-results-provenance
+          node scripts/lifepack/manifest.cjs "$package" --check
+          node "$package/authoring/build.cjs" .artifacts/task
+          node "$package/authoring/check-build.cjs" .artifacts/task
+          printf '\nRUN npm install --global --no-audit --no-fund @openai/codex@0.174.0 && codex --version\n' >> .artifacts/task/environment/Dockerfile
+          python -m pip install 'harbor==0.27.0'
+          mkdir -p evidence
+          cp .artifacts/task/lifepack-build.json evidence/build.json
+          cp .artifacts/task/environment/Dockerfile evidence/Dockerfile
+          {
+            git rev-parse HEAD
+            harbor --version
+            docker version --format '{{.Server.Version}}'
+          } > evidence/versions.txt
+      - name: Run independent unhinted trial 1
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          harbor run -p .artifacts/task -a codex -m openai/gpt-6.2-astra \
+            --ak version=0.174.0 --ak skip_install=true --ak reasoning_effort=high \
+            --ak web_search=disabled --allow-agent-host api.openai.com \
+            --jobs-dir evidence/jobs --job-name unhinted-1
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          stats = json.loads(Path("evidence/jobs/unhinted-1/result.json").read_text())["stats"]
+          if stats["n_completed_trials"] != 1 or stats["n_errored_trials"]:
+              raise SystemExit("Harbor recorded a harness or provider failure. Inspect the archived attempt.")
+          PY
+      - name: Check evidence for credential material
+        id: check-evidence
+        if: always()
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python - <<'PY'
+          import base64, os, sys
+          from pathlib import Path
+          key = os.environ["OPENAI_API_KEY"].encode()
+          encodings = (key, base64.b64encode(key), base64.urlsafe_b64encode(key))
+          if not key:
+              sys.exit("Credential not configured")
+          for file in Path("evidence").rglob("*"):
+              if file.is_file() and any(item in file.read_bytes() for item in encodings):
+                  sys.exit("Evidence includes credential material and was excluded from upload")
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.check-evidence.outcome == 'success'
+        with:
+          name: pr34-openai-unhinted-1
+          path: evidence/
+          if-no-files-found: error
