@@ -1,0 +1,90 @@
+name: PALE 34 OpenAI access and Codex install
+
+on:
+  push:
+    branches: [validation/pr34-openai-access]
+    paths: [.github/workflows/pr34-openai-access.yml]
+permissions:
+  contents: read
+
+jobs:
+  model-access:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check the approved OpenAI model without creating a response
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          key = os.environ.get("OPENAI_API_KEY")
+          if not key:
+              sys.exit("OPENAI_API_KEY is absent")
+          model = "gpt-6.2-astra"
+          request = Request(f"https://api.openai.com/v1/models/{model}",
+                            headers={"Authorization": f"Bearer {key}"})
+          try:
+              with urlopen(request, timeout=20) as response:
+                  received = json.load(response).get("id")
+          except HTTPError as error:
+              sys.exit(f"Model lookup returned HTTP {error.code}")
+          except URLError:
+              sys.exit("Model endpoint could not be reached")
+          if received != model:
+              sys.exit("Model identifier returned by the provider differs")
+          print(f"Model lookup succeeded: {model}. No inference request was sent.")
+          PY
+
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Build and check the frozen task variants
+        run: |
+          set -euo pipefail
+          package=lifepacks/research-results-provenance
+          node scripts/lifepack/manifest.cjs "$package" --check
+          node "$package/authoring/build.cjs" .artifacts/original
+          node "$package/authoring/check-build.cjs" .artifacts/original
+          node "$package/authoring/build.cjs" .artifacts/hinted --hinted
+          node "$package/authoring/check-build.cjs" .artifacts/hinted
+      - name: Install Harbor and preflight pinned Codex
+        run: |
+          set -euo pipefail
+          python -m pip install 'harbor==0.27.0'
+          unset OPENAI_API_KEY CODEX_API_KEY CODEX_AUTH_JSON_PATH CODEX_FORCE_AUTH_JSON
+          harbor run -p .artifacts/original -a codex -m openai/gpt-6.2-astra \
+            --ak version=0.174.0 --ak web_search=disabled --install-only \
+            --allow-environment-host raw.githubusercontent.com \
+            --allow-environment-host nodejs.org \
+            --allow-environment-host registry.npmjs.org \
+            --allow-environment-host deb.debian.org \
+            --jobs-dir .artifacts/jobs --job-name install
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          root = Path(".artifacts/jobs/install")
+          config = json.loads((root / "config.json").read_text())
+          stats = json.loads((root / "result.json").read_text())["stats"]
+          assert config["install_only"] is True
+          assert stats["n_completed_trials"] == 1 and stats["n_errored_trials"] == 0
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr34-codex-install-only
+          path: .artifacts/jobs/
+          if-no-files-found: ignore
