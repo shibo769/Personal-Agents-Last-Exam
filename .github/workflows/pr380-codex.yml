@@ -1,0 +1,145 @@
+name: PALE #380 Codex evaluation
+run-name: PALE #380 ${{ inputs.mode }} (${{ inputs.revision }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preflight is offline. Evaluate runs six billable model trials.
+        type: choice
+        default: preflight
+        options: [preflight, evaluate, freeze-images]
+        required: true
+      revision:
+        description: Full #380 task commit SHA (required for every mode).
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: pale380-codex
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PACKAGE: lifepacks/scoped-manuscript-revision
+  HARBOR_TELEMETRY: "0"
+
+jobs:
+  freeze-images:
+    if: github.repository == 'shibo769/Personal-Agents-Last-Exam' && github.actor == 'shibo769' && inputs.mode == 'freeze-images'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Compile both conditions
+        env:
+          TASK_REVISION: ${{ inputs.revision }}
+        run: |
+          [[ "$TASK_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$TASK_REVISION"
+          bash "$PACKAGE/authoring/codex/compile.sh" "$RUNNER_TEMP/tasks"
+      - name: Publish runtime images by digest
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          printf "%s" "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python3 "$PACKAGE/authoring/codex/runtime.py" "$RUNNER_TEMP/tasks" \
+            "$RUNNER_TEMP/image-lock.json" --publish "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cat "$RUNNER_TEMP/image-lock.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pale380-image-lock
+          path: ${{ runner.temp }}/image-lock.json
+          if-no-files-found: error
+
+  run:
+    if: github.repository == 'shibo769/Personal-Agents-Last-Exam' && github.actor == 'shibo769' && (inputs.mode == 'preflight' || inputs.mode == 'evaluate')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        trial: ${{ fromJSON(inputs.mode == 'evaluate' && '["unhinted-1","unhinted-2","unhinted-3","unhinted-4","unhinted-5","hinted-1"]' || '["offline"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Verify the exact revision
+        env:
+          TASK_REVISION: ${{ inputs.revision }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          [[ "$TASK_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$TASK_REVISION"
+          if [[ "$MODE" == evaluate ]]; then
+            current=$(git ls-remote origin refs/heads/task/scoped-manuscript-revision | cut -f1)
+            test "$TASK_REVISION" = "$current"
+          fi
+      - name: Prepare locked Harbor tasks
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/harbor"
+          "$RUNNER_TEMP/harbor/bin/pip" install --disable-pip-version-check "harbor==0.27.0"
+          echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
+          echo "PYTHONPATH=$PWD/$PACKAGE/authoring/codex:$PWD/$PACKAGE/authoring" >> "$GITHUB_ENV"
+          bash "$PACKAGE/authoring/codex/compile.sh" "$RUNNER_TEMP/tasks"
+          printf "%s" "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python3 "$PACKAGE/authoring/codex/runtime.py" "$RUNNER_TEMP/tasks" \
+            "$PACKAGE/authoring/codex/image-lock.json"
+          mkdir -p "$RUNNER_TEMP/evidence"
+          cp "$PACKAGE/authoring/codex/image-lock.json" "$RUNNER_TEMP/evidence/"
+          git rev-parse HEAD > "$RUNNER_TEMP/evidence/task-revision.txt"
+      - name: Validate the two pinned images offline
+        if: inputs.mode == 'preflight'
+        run: |
+          jobs="$RUNNER_TEMP/evidence/jobs"
+          env -u OPENAI_API_KEY harbor run --yes --no-force-build -p "$RUNNER_TEMP/tasks/hinted" \
+            -a manuscript_codex:AuditedCodex -m openai/gpt-6.2-astra --install-only \
+            --jobs-dir "$jobs" --job-name hinted-install
+          OPENAI_API_KEY=offline-fixture-only harbor run --yes --no-force-build \
+            -p "$RUNNER_TEMP/tasks/unhinted" -a offline_codex:OfflineCodex -m openai/gpt-6.2-astra \
+            --jobs-dir "$jobs" --job-name loopback
+          python "$PACKAGE/authoring/codex/check_preflight.py" "$jobs" \
+            | tee "$RUNNER_TEMP/evidence/preflight.json" "$GITHUB_STEP_SUMMARY"
+      - name: Run one billable OpenAI trial
+        if: inputs.mode == 'evaluate'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TRIAL: ${{ matrix.trial }}
+        run: |
+          : "${OPENAI_API_KEY:?Configure OPENAI_API_KEY in the fork Actions secrets}"
+          harbor run --yes --no-force-build -p "$RUNNER_TEMP/tasks/${TRIAL%-*}" \
+            -a manuscript_codex:AuditedCodex -m openai/gpt-6.2-astra --allow-agent-host api.openai.com \
+            --jobs-dir "$RUNNER_TEMP/evidence/jobs" --job-name "$TRIAL"
+      - name: Archive outcomes and audit evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pale380-${{ matrix.trial }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/evidence/*.json
+            ${{ runner.temp }}/evidence/task-revision.txt
+            ${{ runner.temp }}/evidence/jobs/**/result.json
+            ${{ runner.temp }}/evidence/jobs/**/trial.log
+            ${{ runner.temp }}/evidence/jobs/**/outcome.json
+            ${{ runner.temp }}/evidence/jobs/**/reward.json
+            ${{ runner.temp }}/evidence/jobs/**/codex.txt
+            ${{ runner.temp }}/evidence/jobs/**/trajectory.json
+            ${{ runner.temp }}/evidence/jobs/**/pale-state.json
+          if-no-files-found: ignore
