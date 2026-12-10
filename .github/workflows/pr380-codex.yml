@@ -1,5 +1,5 @@
-name: PALE #380 Codex evaluation
-run-name: PALE #380 ${{ inputs.mode }} (${{ inputs.revision }})
+name: "PALE #380 Codex evaluation"
+run-name: "PALE #380 ${{ inputs.mode }} (${{ inputs.revision }})"
 
 on:
   workflow_dispatch:
@@ -124,9 +124,19 @@ jobs:
           TRIAL: ${{ matrix.trial }}
         run: |
           : "${OPENAI_API_KEY:?Configure OPENAI_API_KEY in the fork Actions secrets}"
-          harbor run --yes --no-force-build -p "$RUNNER_TEMP/tasks/${TRIAL%-*}" \
+          harbor run --yes --no-force-build --max-retries 0 -p "$RUNNER_TEMP/tasks/${TRIAL%-*}" \
             -a manuscript_codex:AuditedCodex -m openai/gpt-6.2-astra --allow-agent-host api.openai.com \
             --jobs-dir "$RUNNER_TEMP/evidence/jobs" --job-name "$TRIAL"
+          python - "$RUNNER_TEMP/evidence/jobs/$TRIAL" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          result, = Path(sys.argv[1]).glob("*/result.json")
+          attempt = json.loads(result.read_bytes())
+          if attempt["exception_info"] or not attempt["reward_valid"]:
+              raise SystemExit("Trial did not produce a valid result. Inspect the archived evidence.")
+          PY
       - name: Archive outcomes and audit evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
