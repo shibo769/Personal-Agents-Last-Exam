@@ -13,7 +13,7 @@ on:
       revision:
         description: Full SHA of the #380 task revision.
         type: string
-        default: "5ecd09c90a37706d4d4095c208c6429481417b8c"
+        default: "75747700c4d80e3f74a697677f97bf3a1ea2557b"
         required: true
 
 permissions:
