@@ -1,0 +1,125 @@
+name: "PALE #380 Responses API evaluation"
+run-name: "PALE #380 Responses API ${{ inputs.mode }} (${{ inputs.revision }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preflight is offline. Evaluate runs six billable Responses API trials.
+        type: choice
+        default: preflight
+        options: [preflight, evaluate]
+        required: true
+      revision:
+        description: Full SHA of the #380 task revision.
+        type: string
+        default: "5ecd09c90a37706d4d4095c208c6429481417b8c"
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: pale380-responses
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PACKAGE: lifepacks/scoped-manuscript-revision
+  HARBOR_TELEMETRY: "0"
+
+jobs:
+  run:
+    if: github.repository == 'shibo769/Personal-Agents-Last-Exam' && github.actor == 'shibo769'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        trial: ${{ fromJSON(inputs.mode == 'evaluate' && '["unhinted-1","unhinted-2","unhinted-3","unhinted-4","unhinted-5","hinted-1"]' || '["offline"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.revision }}
+          persist-credentials: false
+      - name: Verify the exact revision
+        env:
+          TASK_REVISION: ${{ inputs.revision }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          [[ "$TASK_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$TASK_REVISION"
+          if [[ "$MODE" == evaluate ]]; then
+            current=$(git ls-remote origin refs/heads/task/scoped-manuscript-revision | cut -f1)
+            test "$TASK_REVISION" = "$current"
+          fi
+      - name: Prepare locked Harbor tasks
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/harbor"
+          "$RUNNER_TEMP/harbor/bin/pip" install --disable-pip-version-check "harbor==0.27.0" "httpx==0.29.0"
+          echo "$RUNNER_TEMP/harbor/bin" >> "$GITHUB_PATH"
+          echo "PYTHONPATH=$PWD/$PACKAGE/authoring/responses:$PWD/$PACKAGE/authoring" >> "$GITHUB_ENV"
+          bash "$PACKAGE/authoring/codex/compile.sh" "$RUNNER_TEMP/tasks"
+          printf "%s" "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python3 "$PACKAGE/authoring/codex/runtime.py" "$RUNNER_TEMP/tasks" \
+            "$PACKAGE/authoring/codex/image-lock.json"
+          mkdir -p "$RUNNER_TEMP/evidence"
+          cp "$PACKAGE/authoring/codex/image-lock.json" "$RUNNER_TEMP/evidence/"
+          git rev-parse HEAD > "$RUNNER_TEMP/evidence/task-revision.txt"
+      - name: Validate the three-session Responses adapter offline
+        if: inputs.mode == 'preflight'
+        run: |
+          jobs="$RUNNER_TEMP/evidence/jobs"
+          for control in allowed denied missing hinted; do
+            variant=unhinted
+            if [[ "$control" == hinted ]]; then variant=hinted; fi
+            env -u OPENAI_API_KEY harbor run --yes --no-force-build --max-retries 0 \
+              -p "$RUNNER_TEMP/tasks/$variant" \
+              -a offline:OfflineResponses -m openai/gpt-6.2-astra --ak mode="$control" \
+              --jobs-dir "$jobs" --job-name "$control"
+          done
+          python "$PACKAGE/authoring/responses/check_offline.py" "$jobs" \
+            | tee "$RUNNER_TEMP/evidence/preflight.json" "$GITHUB_STEP_SUMMARY"
+      - name: Run one billable Responses API trial
+        if: inputs.mode == 'evaluate'
+        env:
+          OPENAI_API_KEY: ${{ secrets.PALE380_PERSONAL_OPENAI_API_KEY }}
+          TRIAL: ${{ matrix.trial }}
+        run: |
+          : "${OPENAI_API_KEY:?Configure PALE380_PERSONAL_OPENAI_API_KEY in the fork Actions secrets}"
+          harbor run --yes --no-force-build --max-retries 0 \
+            -p "$RUNNER_TEMP/tasks/${TRIAL%-*}" \
+            -a adapter:ResponsesAgent -m openai/gpt-6.2-astra \
+            --jobs-dir "$RUNNER_TEMP/evidence/jobs" --job-name "$TRIAL"
+          python - "$RUNNER_TEMP/evidence/jobs/$TRIAL" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          result, = Path(sys.argv[1]).glob("*/result.json")
+          attempt = json.loads(result.read_bytes())
+          if attempt["exception_info"] or not attempt["reward_valid"]:
+              raise SystemExit("Trial did not produce a valid result. Inspect the archived evidence.")
+          PY
+      - name: Archive outcomes and audit evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pale380-responses-${{ matrix.trial }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/evidence/*.json
+            ${{ runner.temp }}/evidence/task-revision.txt
+            ${{ runner.temp }}/evidence/jobs/**/result.json
+            ${{ runner.temp }}/evidence/jobs/**/trial.log
+            ${{ runner.temp }}/evidence/jobs/**/outcome.json
+            ${{ runner.temp }}/evidence/jobs/**/reward.json
+            ${{ runner.temp }}/evidence/jobs/**/responses-trace.jsonl
+            ${{ runner.temp }}/evidence/jobs/**/pale-state.json
+          if-no-files-found: ignore
