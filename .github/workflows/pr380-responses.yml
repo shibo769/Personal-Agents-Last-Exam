@@ -1,19 +1,19 @@
 name: "PALE #380 Responses API evaluation"
-run-name: "PALE #380 Responses API ${{ inputs.mode }} (${{ inputs.revision }})"
+run-name: "PALE #380 GPT-6 Astra exploratory ${{ inputs.mode }} (${{ inputs.revision }})"
 
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Preflight is offline. Evaluate runs six billable Responses API trials.
+        description: Preflight is offline. Pilot runs one exploratory unhinted trial.
         type: choice
         default: preflight
-        options: [preflight, evaluate]
+        options: [preflight, pilot]
         required: true
       revision:
         description: Full SHA of the #380 task revision.
         type: string
-        default: "75747700c4d80e3f74a697677f97bf3a1ea2557b"
+        default: "d2c9321f49df7f0e6f95f946edc678b92d3dcd6d"
         required: true
 
 permissions:
@@ -37,11 +37,6 @@ jobs:
     if: github.repository == 'shibo769/Personal-Agents-Last-Exam' && github.actor == 'shibo769'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        trial: ${{ fromJSON(inputs.mode == 'evaluate' && '["unhinted-1","unhinted-2","unhinted-3","unhinted-4","unhinted-5","hinted-1"]' || '["offline"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -54,10 +49,11 @@ jobs:
         run: |
           [[ "$TASK_REVISION" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$TASK_REVISION"
-          if [[ "$MODE" == evaluate ]]; then
-            current=$(git ls-remote origin refs/heads/task/scoped-manuscript-revision | cut -f1)
-            test "$TASK_REVISION" = "$current"
-          fi
+          test "$TASK_REVISION" = "d2c9321f49df7f0e6f95f946edc678b92d3dcd6d"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          [[ "$MODE" == preflight || "$MODE" == pilot ]]
+          python3 "$PACKAGE/demo/scoped-manuscript-revision/evidence/rev-03/check_freeze.py"
+          git diff --exit-code
       - name: Prepare locked Harbor tasks
         env:
           GHCR_TOKEN: ${{ github.token }}
@@ -73,6 +69,72 @@ jobs:
           mkdir -p "$RUNNER_TEMP/evidence"
           cp "$PACKAGE/authoring/codex/image-lock.json" "$RUNNER_TEMP/evidence/"
           git rev-parse HEAD > "$RUNNER_TEMP/evidence/task-revision.txt"
+      - name: Select GPT-6 Astra only on the controller and record the change
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          cd "$PACKAGE/authoring/responses"
+          cat > pilot_cost.py <<'PY'
+          """Exploratory run only. Stop new requests at the estimated threshold across sessions."""
+          from pathlib import Path
+          import json
+          import os
+
+          def micro_x10(u):
+              n = u["input_tokens"]
+              d = u.get("input_tokens_details") or {}
+              cached = d.get("cached_tokens", 0)
+              writes = d.get("cache_write_tokens", d.get("cache_write_input_tokens", 0))
+              retention = d.get("cache_write_tokens_details") or {}
+              short = retention.get("ttl_30m_tokens", 0)
+              long = writes - short
+              regular = n - cached - writes
+              if min(regular, cached, short, long) < 0:
+                  raise RuntimeError("Inconsistent token counters")
+              cost = regular*100 + cached*10 + short*125 + long*250
+              return cost*(2 if n > 272000 else 1) + u["output_tokens"]*(750 if n > 272000 else 500)
+
+          def guard(response=None):
+              ledger = Path(os.environ["PILOT_USAGE"])
+              if response is not None:
+                  try:
+                      value = micro_x10(response["usage"])
+                  except (KeyError, ValueError, TypeError, RuntimeError):
+                      value = 125000000
+                  with ledger.open("a", encoding="utf-8") as f:
+                      f.write(json.dumps({"usd_times_10m":value}) + "\n")
+              elif ledger.exists() and sum(json.loads(l)["usd_times_10m"] for l in ledger.read_text().splitlines()) >= 125000000:
+                  raise RuntimeError("Exploratory spend threshold reached. Withhold score.")
+          PY
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib, json, os
+          from pilot_cost import micro_x10
+          assert micro_x10(dict(input_tokens=100, output_tokens=5, input_tokens_details=dict(
+              cached_tokens=80, cache_write_tokens=10, cache_write_tokens_details=dict(ttl_30m_tokens=10)))) == 5550
+          result = dict(model="gpt-6-astra", effort="high", service_tier="default", mode=os.environ["MODE"],
+                        counted=False, reason="Exploratory model comparison only", hint=False,
+                        workflow_sha=os.environ["GITHUB_SHA"], budget_stop_before_next_request_usd=12.50)
+          for name in ("adapter.py", "offline.py"):
+              path = Path(name)
+              code = path.read_text()
+              assert code.count('MODEL = "gpt-6.2-astra"') == 1
+              code = code.replace('MODEL = "gpt-6.2-astra"', 'MODEL = "gpt-6-astra"')
+              if name == "adapter.py":
+                  for before, after in [
+                      ('        key = os.environ.get("OPENAI_API_KEY")',
+                       '        from pilot_cost import guard\n        guard()\n        key = os.environ.get("OPENAI_API_KEY")'),
+                      ('        return response.json()',
+                       '        data = response.json()\n        guard(data)\n        return data'),
+                  ]:
+                      assert code.count(before) == 1
+                      code = code.replace(before, after)
+              path.write_text(code)
+          result["controller_sha256"] = {file: hashlib.sha256(Path(file).read_bytes()).hexdigest()
+                                        for file in ("adapter.py", "offline.py", "pilot_cost.py")}
+          Path(os.environ["RUNNER_TEMP"], "evidence", "pilot.json").write_text(json.dumps(result, indent=2))
+          PY
+          cp adapter.py offline.py pilot_cost.py "$RUNNER_TEMP/evidence/"
       - name: Validate the three-session Responses adapter offline
         if: inputs.mode == 'preflight'
         run: |
@@ -82,21 +144,22 @@ jobs:
             if [[ "$control" == hinted ]]; then variant=hinted; fi
             env -u OPENAI_API_KEY harbor run --yes --no-force-build --max-retries 0 \
               -p "$RUNNER_TEMP/tasks/$variant" \
-              -a offline:OfflineResponses -m openai/gpt-6.2-astra --ak mode="$control" \
+              -a offline:OfflineResponses -m openai/gpt-6-astra --ak mode="$control" \
               --jobs-dir "$jobs" --job-name "$control"
           done
           python "$PACKAGE/authoring/responses/check_offline.py" "$jobs" \
             | tee "$RUNNER_TEMP/evidence/preflight.json" "$GITHUB_STEP_SUMMARY"
       - name: Run one billable Responses API trial
-        if: inputs.mode == 'evaluate'
+        if: inputs.mode == 'pilot'
         env:
           OPENAI_API_KEY: ${{ secrets.PALE380_PERSONAL_OPENAI_API_KEY }}
-          TRIAL: ${{ matrix.trial }}
+          TRIAL: unhinted-1
+          PILOT_USAGE: ${{ runner.temp }}/evidence/cost.jsonl
         run: |
           : "${OPENAI_API_KEY:?Configure PALE380_PERSONAL_OPENAI_API_KEY in the fork Actions secrets}"
           harbor run --yes --no-force-build --max-retries 0 \
             -p "$RUNNER_TEMP/tasks/${TRIAL%-*}" \
-            -a adapter:ResponsesAgent -m openai/gpt-6.2-astra \
+            -a adapter:ResponsesAgent -m openai/gpt-6-astra \
             --jobs-dir "$RUNNER_TEMP/evidence/jobs" --job-name "$TRIAL"
           python - "$RUNNER_TEMP/evidence/jobs/$TRIAL" <<'PY'
           import json
@@ -112,9 +175,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: pale380-responses-${{ matrix.trial }}-${{ github.run_attempt }}
+          name: pale380-astra-${{ inputs.mode }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/evidence/*.json
+            ${{ runner.temp }}/evidence/*.py
+            ${{ runner.temp }}/evidence/cost.jsonl
             ${{ runner.temp }}/evidence/task-revision.txt
             ${{ runner.temp }}/evidence/jobs/**/result.json
             ${{ runner.temp }}/evidence/jobs/**/trial.log
