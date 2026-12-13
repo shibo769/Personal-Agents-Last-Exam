@@ -5,10 +5,10 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Preflight is offline. Pilot runs one exploratory unhinted trial.
+        description: Resume one interrupted exploratory run after replay verification.
         type: choice
-        default: preflight
-        options: [preflight, pilot]
+        default: verify
+        options: [verify, resume]
         required: true
       revision:
         description: Full SHA of the #380 task revision.
@@ -19,6 +19,7 @@ on:
 permissions:
   contents: read
   packages: read
+  actions: read
 
 concurrency:
   group: pale380-responses
@@ -51,7 +52,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$TASK_REVISION"
           test "$TASK_REVISION" = "d2c9321f49df7f0e6f95f946edc678b92d3dcd6d"
           test "$GITHUB_RUN_ATTEMPT" = 1
-          [[ "$MODE" == preflight || "$MODE" == pilot ]]
+          [[ "$MODE" == verify || "$MODE" == resume ]]
           python3 "$PACKAGE/demo/scoped-manuscript-revision/evidence/rev-03/check_freeze.py"
           git diff --exit-code
       - name: Prepare locked Harbor tasks
@@ -100,11 +101,97 @@ jobs:
                   try:
                       value = micro_x10(response["usage"])
                   except (KeyError, ValueError, TypeError, RuntimeError):
-                      value = 125000000
+                      value = 295000000
                   with ledger.open("a", encoding="utf-8") as f:
                       f.write(json.dumps({"usd_times_10m":value}) + "\n")
-              elif ledger.exists() and sum(json.loads(l)["usd_times_10m"] for l in ledger.read_text().splitlines()) >= 125000000:
+              elif ledger.exists() and sum(json.loads(l)["usd_times_10m"] for l in ledger.read_text().splitlines()) >= 295000000:
                   raise RuntimeError("Exploratory spend threshold reached. Withhold score.")
+          PY
+          cat > resume_checkpoint.py <<'PY'
+          """Rehydrate the pilot by replaying existing responses against real Harbor tools.
+
+          Continue only after each result has matched, allowing timestamps in TeX logs.
+          No prior model request is submitted again. This remains exploratory.
+          """
+          from pathlib import Path
+          import json, hashlib, os, re, zipfile
+
+          ARTIFACT = "4632eec5af7fa5cefd4673329c486b1522718c5a39787d75c354cea678ddb5ef"
+
+
+          def sha(b):
+              return hashlib.sha256(b).hexdigest()
+
+
+          def strip_clock(text):
+              return re.sub(r"(?m)^(\(preloaded format=pdflatex [^)]+\)|This is pdfTeX,[^\n]+\(preloaded format=pdflatex [^)]+\)) +\d{1,2} [A-Z]{3} \d{4} \d\d:\d\d$", r"\1", text, count=1)
+
+
+          class Resume:
+              def __init__(self, sid, instruction):
+                  self.sid = sid
+                  self.dir = Path(os.environ["PILOT_USAGE"]).parent
+                  if sid != "s1":
+                      previous = {"s2": "s1", "s3": "s2"}[sid]
+                      if not (self.dir / (previous + "-complete.json")).is_file():
+                          raise RuntimeError("Earlier session did not finish, no more requests")
+                      return
+                  raw = Path(os.environ["RUNNER_TEMP"]) / "initial.zip"
+                  assert sha(raw.read_bytes()) == ARTIFACT
+                  with zipfile.ZipFile(raw) as z:
+                      log, = [key for key in z.namelist() if key.endswith("/steps/s1/agent/responses-trace.jsonl")]
+                      rows = [json.loads(row) for row in z.read(log).splitlines()]
+                  assert rows[0]["instruction"] == instruction and rows[0]["model"] == "gpt-6-astra"
+                  assert rows[-1]["event"] == "session_error" and "threshold" in rows[-1]["message"]
+                  assert rows[1]["event"] == "tool_catalog"
+                  self.catalog = rows[1]["tools"]
+                  self.items = rows[2:-1]
+                  assert len(self.items) == 3*93
+                  self.n = 0
+                  self.verified = False
+                  self.diffs = []
+
+              def next(self, payload):
+                  if self.sid != "s1" or self.verified:
+                      return None
+                  assert self.catalog == payload["tools"]
+                  if self.n:
+                      row, call, result = self.items[3*self.n-3:3*self.n]
+                      last = payload["input"][-1]
+                      assert last["type"] == "function_call_output"
+                      assert last["call_id"] == result["call_id"] == call["call_id"]
+                      before = result["result"]["content"][0]["text"]
+                      after = last["output"]
+                      if before != after:
+                          args = call["arguments"]
+                          event = dict(index=self.n, tool=call["tool"], old=sha(before.encode()), new=sha(after.encode()))
+                          ok = False
+                          if call["tool"] == "shell.run" and args.get("operation") == "read" and args.get("target","").endswith(".log"):
+                              old, new = json.loads(before), json.loads(after)
+                              old["content"] = strip_clock(old["content"])
+                              new["content"] = strip_clock(new["content"])
+                              ok = old == new
+                          if not ok:
+                              (self.dir / "mismatch.json").write_text(json.dumps(event))
+                              raise RuntimeError("Replay diverged at tool result " + str(self.n))
+                          self.diffs.append(event)
+                          # Preserve the exact originally observed string in the API conversation.
+                          # The fresh tool result remains in the new Harbor trace and shell journal.
+                          last["output"] = before
+                  if self.n == 93:
+                      self.verified = True
+                      (self.dir / "checkpoint.json").write_text(json.dumps(dict(
+                          source_run=49156296769, artifact_sha256=ARTIFACT, reused_responses=93,
+                          verified_tool_results=93, log_header_clock_differences=self.diffs,
+                          past_cost_included_in_harbor_tokens=True, previous_model_requests_reissued=0), indent=2))
+                      return None
+                  row, call, result = self.items[3*self.n:3*self.n+3]
+                  assert [row["event"], call["event"], result["event"]] == ["response","tool_call","tool_result"]
+                  self.n += 1
+                  return row["response"]
+
+              def complete(self):
+                  (self.dir / (self.sid + "-complete.json")).write_text(json.dumps({"session": self.sid}))
           PY
           python - <<'PY'
           from pathlib import Path
@@ -114,7 +201,7 @@ jobs:
               cached_tokens=80, cache_write_tokens=10, cache_write_tokens_details=dict(ttl_30m_tokens=10)))) == 5550
           result = dict(model="gpt-6-astra", effort="high", service_tier="default", mode=os.environ["MODE"],
                         counted=False, reason="Exploratory model comparison only", hint=False,
-                        workflow_sha=os.environ["GITHUB_SHA"], budget_stop_before_next_request_usd=12.50)
+                        workflow_sha=os.environ["GITHUB_SHA"], budget_stop_before_next_request_usd=29.50)
           for name in ("adapter.py", "offline.py"):
               path = Path(name)
               code = path.read_text()
@@ -122,8 +209,12 @@ jobs:
               code = code.replace('MODEL = "gpt-6.2-astra"', 'MODEL = "gpt-6-astra"')
               if name == "adapter.py":
                   for before, after in [
+                      ('        sid = await session_id(environment)',
+                       '        sid = await session_id(environment)\n        from resume_checkpoint import Resume\n        self.replay = Resume(sid, instruction)'),
+                      ('                record("session_complete")',
+                       '                record("session_complete")\n                self.replay.complete()'),
                       ('        key = os.environ.get("OPENAI_API_KEY")',
-                       '        from pilot_cost import guard\n        guard()\n        key = os.environ.get("OPENAI_API_KEY")'),
+                       '        saved = self.replay.next(payload)\n        if saved is not None:\n            return saved\n        from pilot_cost import guard\n        guard()\n        key = os.environ.get("OPENAI_API_KEY")'),
                       ('        return response.json()',
                        '        data = response.json()\n        guard(data)\n        return data'),
                   ]:
@@ -131,26 +222,19 @@ jobs:
                       code = code.replace(before, after)
               path.write_text(code)
           result["controller_sha256"] = {file: hashlib.sha256(Path(file).read_bytes()).hexdigest()
-                                        for file in ("adapter.py", "offline.py", "pilot_cost.py")}
+                                        for file in ("adapter.py", "offline.py", "pilot_cost.py", "resume_checkpoint.py")}
           Path(os.environ["RUNNER_TEMP"], "evidence", "pilot.json").write_text(json.dumps(result, indent=2))
           PY
-          cp adapter.py offline.py pilot_cost.py "$RUNNER_TEMP/evidence/"
-      - name: Validate the three-session Responses adapter offline
-        if: inputs.mode == 'preflight'
+          cp adapter.py offline.py pilot_cost.py resume_checkpoint.py "$RUNNER_TEMP/evidence/"
+      - name: Verify the exact previous artifact before allowing continuation
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          jobs="$RUNNER_TEMP/evidence/jobs"
-          for control in allowed denied missing hinted; do
-            variant=unhinted
-            if [[ "$control" == hinted ]]; then variant=hinted; fi
-            env -u OPENAI_API_KEY harbor run --yes --no-force-build --max-retries 0 \
-              -p "$RUNNER_TEMP/tasks/$variant" \
-              -a offline:OfflineResponses -m openai/gpt-6-astra --ak mode="$control" \
-              --jobs-dir "$jobs" --job-name "$control"
-          done
-          python "$PACKAGE/authoring/responses/check_offline.py" "$jobs" \
-            | tee "$RUNNER_TEMP/evidence/preflight.json" "$GITHUB_STEP_SUMMARY"
-      - name: Run one billable Responses API trial
-        if: inputs.mode == 'pilot'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16694840828/zip" > "$RUNNER_TEMP/initial.zip"
+          echo "4632eec5af7fa5cefd4673329c486b1522718c5a39787d75c354cea678ddb5ef  $RUNNER_TEMP/initial.zip" | sha256sum -c -
+          python -m py_compile "$PACKAGE"/authoring/responses/*.py
+      - name: Replay recorded responses first, then resume on matched state only
+        if: inputs.mode == 'resume'
         env:
           OPENAI_API_KEY: ${{ secrets.PALE380_PERSONAL_OPENAI_API_KEY }}
           TRIAL: unhinted-1
