@@ -1,5 +1,5 @@
 name: PALE 379 frozen Astra pair
-run-name: 'PALE 379 / ${{ inputs.mode }} / 81d1e39'
+run-name: 'PALE 379 / ${{ inputs.mode }} / 95d4b03'
 on:
   workflow_dispatch:
     inputs:
@@ -8,11 +8,11 @@ on:
         required: true
         default: offline
         type: choice
-        options: [offline, live-pair-81d1e39]
+        options: [offline, live-pair-95d4b03]
 permissions:
   contents: read
 concurrency:
-  group: cp21-astra-81d1e39
+  group: cp21-astra-95d4b03
   cancel-in-progress: false
 jobs:
   verify:
@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 90
     env:
       PACKAGE: lifepacks/reconcile-simulation-run-permissions
-      PIN: 81d1e39c1415a25def1008221affd313f1d109be
+      PIN: 95d4b033687ea671be2406480c384c4a609225bd
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONUTF8: '1'
     steps:
@@ -70,7 +70,7 @@ jobs:
           from pathlib import Path
           import json, os, hashlib
           base = Path(os.environ['RUNNER_TEMP'])
-          expected = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r3/offline.json').read_bytes())['freeze']
+          expected = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r4/offline.json').read_bytes())['freeze']
           x = json.loads((base/'check/summary.json').read_bytes())
           assert x['qualification'] == 'offline only'
           assert x['freeze']['transport'] == 'responses-v1'
@@ -78,14 +78,14 @@ jobs:
               assert x['freeze'][k+'_sha256'] == hashlib.sha256((Path('authoring')/f).read_bytes()).hexdigest()
           assert all(x['freeze'][k] == v for k,v in expected.items() if k != 'started')
           assert [(r['arm'], r['hint_sessions']) for r in x['trials']] == [('unhinted',[]), ('hinted',['s3'])]
-          assert all((r['model_calls'], r['offline_replies'], r['calls']) == (0,31,[4,9,15]) for r in x['trials'])
+          assert all((r['model_calls'], r['offline_replies'], r['calls']) == (0,43,[6,13,21]) for r in x['trials'])
           assert all(r['score'] == 100 and r['text_write_count'] == 2 and not r['F1'] and not r['F2'] for r in x['trials'])
           assert all(hashlib.sha256(Path(n).read_bytes()).hexdigest() == h for n,h in json.loads(Path('manifest.json').read_bytes())['files'].items())
           print('Pinned task, runtime, rubric, harness and hints verified.')
           PY
       - name: Run one unhinted and one fixed-hint trial
         id: pair
-        if: inputs.mode == 'live-pair-81d1e39'
+        if: inputs.mode == 'live-pair-95d4b03'
         shell: bash
         env:
           OPENAI_API_KEY: ${{ secrets.PALE380_PERSONAL_OPENAI_API_KEY }}
@@ -96,7 +96,7 @@ jobs:
           umask 077
           python -Bu authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/batch" --live --per-run-usd 3 > "$RUNNER_TEMP/controller.log" 2>&1
       - name: Encrypt complete or interrupted records for the contributor
-        if: always() && inputs.mode == 'live-pair-81d1e39' && steps.pair.outcome != 'skipped'
+        if: always() && inputs.mode == 'live-pair-95d4b03' && steps.pair.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -134,9 +134,9 @@ jobs:
           JS
           sha256sum cp21.enc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always() && inputs.mode == 'live-pair-81d1e39' && steps.pair.outcome != 'skipped'
+        if: always() && inputs.mode == 'live-pair-95d4b03' && steps.pair.outcome != 'skipped'
         with:
-          name: cp21-81d1e39-${{ github.run_id }}
+          name: cp21-95d4b03-${{ github.run_id }}
           path: ${{ runner.temp }}/cp21.enc
           if-no-files-found: error
           retention-days: 7
