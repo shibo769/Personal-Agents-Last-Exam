@@ -64,8 +64,37 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/work/$PACKAGE"
+          cat > "$RUNNER_TEMP/observe.py" <<'PY'
+          """Preserve the provider's validation error without changing the frozen request."""
+          import hashlib, json, re, runpy, sys, urllib.error
+          from pathlib import Path
+          sys.path.insert(0, str(Path('authoring').resolve()))
+          import cp21_transport as transport
+          
+          send = transport.Provider.exchange
+          
+          def observe(self, raw, credential):
+              try:
+                  return send(self, raw, credential)
+              except urllib.error.HTTPError as exc:
+                  try:
+                      error = json.loads(exc.read(16384)).get('error', {})
+                      detail = {k: re.sub(r'(?:sk-|Bearer )\S+', '[redacted]',
+                                 str(error.get(k, '')).replace(credential, '[redacted]'))[:600]
+                                for k in ('type', 'code', 'param', 'message')}
+                  except Exception:
+                      detail = {'type': 'response unavailable'}
+                  detail.update(status=exc.code, request_sha256=hashlib.sha256(raw).hexdigest(),
+                                ordinal=self.count + 1, input_bytes=len(raw))
+                  self.path.with_suffix('.error.json').write_text(json.dumps(detail, indent=2)+'\n')
+                  raise
+          
+          transport.Provider.exchange = observe
+          if __name__ == '__main__':
+              runpy.run_path('authoring/native-batch.py',run_name='__main__')
+          PY
           python -B authoring/test_cp21_transport.py -v
-          python -B authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/check"
+          python -B "$RUNNER_TEMP/observe.py" --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/check"
           python -B - <<'PY'
           from pathlib import Path
           import json, os, hashlib
@@ -90,7 +119,7 @@ jobs:
           test -n "$OPENAI_API_KEY"
           cd "$RUNNER_TEMP/work/$PACKAGE"
           umask 077
-          python -Bu authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/batch" --live --per-run-usd 3 > "$RUNNER_TEMP/controller.log" 2>&1
+          python -Bu "$RUNNER_TEMP/observe.py" --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/batch" --live --per-run-usd 3 > "$RUNNER_TEMP/controller.log" 2>&1
       - name: Encrypt complete or interrupted records for the contributor
         if: always() && inputs.mode == 'live-pair-3985b36' && steps.pair.outcome != 'skipped'
         shell: bash
