@@ -1,0 +1,138 @@
+name: PALE 379 frozen Astra pair
+run-name: 'PALE 379 / ${{ inputs.mode }} / 3985b36'
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Offline check or one authorized pair with a USD 3 guard per trial
+        required: true
+        default: offline
+        type: choice
+        options: [offline, live-pair-3985b36]
+permissions:
+  contents: read
+concurrency:
+  group: cp21-astra-3985b36
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.repository == 'shibo769/Personal-Agents-Last-Exam' && github.actor == 'shibo769' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PACKAGE: lifepacks/reconcile-simulation-run-permissions
+      PIN: 3985b36851b0f479517ba6904ccaabb4a1438c67
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Export only pinned public sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir work infra
+          export_tree() {
+            local repo=$1 rev=$2 path=$3 dest=$4
+            local repo_dir="$RUNNER_TEMP/src-$rev"
+            git init -q "$repo_dir"
+            git -C "$repo_dir" remote add origin "https://github.com/$repo.git"
+            git -C "$repo_dir" fetch -q --no-tags --depth 1 origin "$rev"
+            test "$(git -C "$repo_dir" rev-parse FETCH_HEAD)" = "$rev"
+            git -C "$repo_dir" archive "$rev" -- "$path" | tar -xf - -C "$dest"
+            echo "$rev $path"
+          }
+          export_tree shibo769/Personal-Agents-Last-Exam "$PIN" "$PACKAGE" work
+          export_tree MatrAIx-ai/Personal-Agents-Last-Exam 0456db585e972581400709a81d501397f8e70858 runtime work
+          export_tree MatrAIx-ai/Personal-Agents-Last-Exam 2c207b0a8f3e150f19c3f0f6365fc208cda79f5d apps/files work
+          export_tree dipta007/Personal-Agents-Last-Exam bc4195a314d242ddb61165bd9fdb69f08aaedc2d apps/benchline work
+          export_tree MatrAIx-ai/PALE-Infra fbc31b34920c97a030b5855010d3008a529804d0 . infra
+          python -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
+          python -m pip install --disable-pip-version-check 'PyYAML==6.0.4' tzdata "$PWD/infra/user-sim" "$PWD/infra/runner"
+          pale-run --version
+          node --version
+      - name: Check the frozen pair locally without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/work/$PACKAGE"
+          python -B authoring/test_cp21_transport.py -v
+          python -B authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/check"
+          python -B - <<'PY'
+          from pathlib import Path
+          import json, os, hashlib
+          base = Path(os.environ['RUNNER_TEMP'])
+          expected = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-preflight/freeze.json').read_bytes())
+          x = json.loads((base/'check/summary.json').read_bytes())
+          assert x['qualification'] == 'offline only'
+          assert all(x['freeze'][k] == v for k,v in expected.items() if k != 'started')
+          assert [(r['arm'], r['hint_sessions']) for r in x['trials']] == [('unhinted',[]), ('hinted',['s3'])]
+          assert all((r['model_calls'], r['offline_replies'], r['calls']) == (0,28,[4,8,13]) for r in x['trials'])
+          assert all(hashlib.sha256(Path(n).read_bytes()).hexdigest() == h for n,h in json.loads(Path('manifest.json').read_bytes())['files'].items())
+          print('Pinned task, runtime, rubric, harness and hints verified.')
+          PY
+      - name: Run one unhinted and one fixed-hint trial
+        id: pair
+        if: inputs.mode == 'live-pair-3985b36'
+        shell: bash
+        env:
+          OPENAI_API_KEY: ${{ secrets.PALE380_PERSONAL_OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$OPENAI_API_KEY"
+          cd "$RUNNER_TEMP/work/$PACKAGE"
+          umask 077
+          python -Bu authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/batch" --live --per-run-usd 3 > "$RUNNER_TEMP/controller.log" 2>&1
+      - name: Encrypt complete or interrupted records for the contributor
+        if: always() && inputs.mode == 'live-pair-3985b36' && steps.pair.outcome != 'skipped'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          if [ ! -f controller.log ]; then exit 1; fi
+          mkdir -p batch
+          python -B - <<'PY'
+          import json, pathlib
+          for arm in ['unhinted', 'hinted']:
+              log = pathlib.Path('batch',arm+'-usage.jsonl')
+              if not log.exists():
+                  continue
+              rows = [json.loads(s) for s in log.read_bytes().splitlines()]
+              print(arm, 'requests with usage',sum('usage' in r for r in rows), 'estimated micro USD',sum(r.get('estimated_micro_usd',0) for r in rows), 'faults',sum('fault' in r for r in rows))
+          PY
+          tar -czf batch.tar.gz controller.log batch
+          node <<'JS'
+          const fs = require('node:fs'), c = require('node:crypto');
+          const pub = `-----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA7Q2rwktXtWRnHrNUdvMF
+          gu2EOGpcjhnZnO2FF7l0+eIN677IjpZpmb0rKsmJixCw361egcfrCNsOUNxl6Mba
+          QfYmVMdOAQfsSMWqMefcyfVxqnIWnCwFhgE1WWzSGfbC+REYl9cjHpm0SkL45vfY
+          N2yWXjMSheCaykmlPOlxtoD9w9bBDI/+EcVs5zn5R6Yck+AEh8U/7hjxy8RatBR4
+          WJhGNzHWAc8mw3MAVOuEk1C9SRsBL+StH74VB8GImBs6MiZ4wVFNUycJIBaQgK8X
+          L3DBzrPV1TH43wTpSs0wGLCddAkz4kgHSBlAwx0/kED2U77QU0JnEP9pjCoauMf+
+          ULArUj8PIcgeWNr1ncueSdd7I0+jTU4y9QDmlDCoZCAYIU/JskuniBlCRWnizR6M
+          vFRUs1B+IIA0Cm+edpbEWrujbTxuDeP3E87K0crzKTMF8FEH7wn0hdRid4vEiU+c
+          U79Fb+UU+hUUzoOWE08m6g4w5dqtE0nIx9KB7FAUpmBVAgMBAAE=
+          -----END PUBLIC KEY-----`;
+          const key = c.randomBytes(32), iv = c.randomBytes(12);
+          const cipher = c.createCipheriv('aes-256-gcm', key, iv);
+          const encrypted = Buffer.concat([cipher.update(fs.readFileSync('batch.tar.gz')), cipher.final()]);
+          const wrapped = c.publicEncrypt({key:pub,oaepHash:'sha256'}, key);
+          fs.writeFileSync('cp21.enc', Buffer.concat([wrapped,iv,cipher.getAuthTag(),encrypted]), {flag:'wx'});
+          JS
+          sha256sum cp21.enc
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && inputs.mode == 'live-pair-3985b36' && steps.pair.outcome != 'skipped'
+        with:
+          name: cp21-3985b36-${{ github.run_id }}
+          path: ${{ runner.temp }}/cp21.enc
+          if-no-files-found: error
+          retention-days: 7
