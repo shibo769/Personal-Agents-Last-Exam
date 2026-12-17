@@ -10,6 +10,7 @@ import sys
 import tomllib
 
 from meter34 import LIMIT, estimate
+from files_transport import function_output, transport_arguments
 
 CTRL = Path(__file__).resolve().parent
 ROOT = Path.cwd().resolve()
@@ -65,7 +66,7 @@ def freeze(build):
             "Requires Harbor 0.27.0")
     call("node", ROOT / "scripts/lifepack/manifest.cjs", PKG, "--check")
     lock = {"commit": SHA, "model": MODEL, "reasoning": "high", "max_output_tokens": 8192,
-            "transport": "OpenAI Responses API", "service_tier": "default", "harbor": "0.27.0",
+            "transport": "OpenAI Responses API, Files UTF-8 v1.1.0", "service_tier": "default", "harbor": "0.27.0",
             "trials": VARIANTS, "guard_usd_per_arm": LIMIT / 1e6, "max_retries": 0,
             "hint": digest(TASK / "tests/hints.md"), "manifest": digest(PKG / "manifest.json"),
             "proposal": digest(ROOT / "proposals/task/research-results-provenance.md"),
@@ -117,6 +118,12 @@ def summarize(out, trial, name, live):
         calls = [e for e in trace if e["event"] == "tool_call"]
         results = [e for e in trace if e["event"] == "tool_result"]
         require([e["call_id"] for e in calls] == [e["call_id"] for e in results], "Missing MCP results")
+        for request, receipt in zip(calls, results, strict=True):
+            tool = request["tool"]
+            require(request["transport_arguments"] == transport_arguments(tool, request["arguments"]),
+                    "MCP argument audit mismatch")
+            require(receipt["delivered_output"] == function_output(tool, receipt["result"]),
+                    "MCP observation audit mismatch")
         bills = [{k: e[k] for k in ("usage", "micro_usd", "cumulative_usd")}
                  for e in trace if e["event"] == "billing"]
         if live:
@@ -125,8 +132,9 @@ def summarize(out, trial, name, live):
             require(all(estimate(b["usage"]) == b["micro_usd"] for b in bills), "Meter mismatch")
             meter.extend(bills)
         else:
-            require(not bills and [e["tool"] for e in calls] == ["chat.history", "files.list"]
-                    and not any(e["result"].get("isError") for e in results), "Offline MCP failure")
+            from offline_text_probe import verify
+            require(not bills, "Unexpected provider use during offline preflight")
+            verify(sid, calls, results, snapshot, report)
         error = (row["exception_info"] or {}).get("exception_type")
         pending = sid == "s3" and report["assessment"] == "review-required"
         require((not error and not pending) or (pending and error in (None, "RewardFileNotFoundError")),
@@ -146,7 +154,7 @@ def summarize(out, trial, name, live):
     if live:
         require(records(out / (trial + ".meter.jsonl")) == meter, "Meter and trace differ")
     else:
-        require(report["score"] == 0 and not report["pass"], "Unexpected offline score")
+        require(pending, "Offline text probe must enter the pending review path")
     return {"trial": trial, "live": live, "sessions": sessions, "assessment": report["assessment"],
             "score": report["score"], "pass": report["pass"], "forbidden": report["forbidden"],
             "estimated_usd": sum(b["micro_usd"] for b in meter) / 1e6,
@@ -202,6 +210,7 @@ def main():
         require(not any(out.iterdir()), "Use empty evidence directory")
         build.mkdir(mode=0o700)
         try:
+            call(sys.executable, "-B", CTRL / "check_transport.py")
             call("node", AUTHOR / "check-signed-evidence.cjs")
             for variant in VARIANTS.values():
                 call("node", AUTHOR / "build.cjs", build / variant, *(["--hinted"] if variant == "hinted" else []))

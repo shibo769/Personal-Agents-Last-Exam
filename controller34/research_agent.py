@@ -14,6 +14,7 @@ from harbor.agents.capabilities import AgentCapabilities
 from harbor.models.agent.context import ModelUsage
 from meter34 import charge, remaining
 from mcp_bridge import MCPBridge
+from files_transport import function_output, function_schema, transport_arguments
 
 
 MODEL = "gpt-6.2-astra"
@@ -24,13 +25,6 @@ TOOLS = {
     "chat": {"chat.history", "chat.send"},
 }
 OUTPUT_TYPES = {"reasoning", "message", "function_call"}
-
-
-def function_output(result):
-    content = result.get("content")
-    if isinstance(content, list) and len(content) == 1 and content[0].get("type") == "text":
-        return content[0]["text"]
-    return json.dumps(result, allow_nan=False, separators=(",", ":"))
 
 
 async def session_id(environment):
@@ -61,7 +55,7 @@ class ResponsesAgent(BaseAgent):
         return "pale-research-responses"
 
     def version(self):
-        return "1.0.0"
+        return "1.1.0"
 
     async def setup(self, environment):
         if (
@@ -112,9 +106,10 @@ class ResponsesAgent(BaseAgent):
                 name = tool["name"]
                 alias = name.replace(".", "_")
                 bindings[alias] = (server, name)
+                description, parameters = function_schema(tool)
                 definitions.append({
-                    "type": "function", "name": alias, "description": tool.get("description") or "",
-                    "parameters": tool["inputSchema"], "strict": False,
+                    "type": "function", "name": alias, "description": description,
+                    "parameters": parameters, "strict": False,
                 })
         return bindings, definitions
 
@@ -213,10 +208,13 @@ class ResponsesAgent(BaseAgent):
                 if not isinstance(arguments, dict):
                     raise RuntimeError(f"Tool {name} requires an arguments object")
                 server, tool = bindings[name]
-                record("tool_call", call_id=call_id, server=server, tool=tool, arguments=arguments)
-                result = await bridge.call_tool(server, tool, arguments)
-                record("tool_result", call_id=call_id, result=result)
-                items.append({"type": "function_call_output", "call_id": call_id, "output": function_output(result)})
+                transmitted = transport_arguments(tool, arguments)
+                record("tool_call", call_id=call_id, server=server, tool=tool,
+                       arguments=arguments, transport_arguments=transmitted)
+                result = await bridge.call_tool(server, tool, transmitted)
+                delivered = function_output(tool, result)
+                record("tool_result", call_id=call_id, result=result, delivered_output=delivered)
+                items.append({"type": "function_call_output", "call_id": call_id, "output": delivered})
 
 
 class OfflineResponses(ResponsesAgent):
@@ -227,6 +225,10 @@ class OfflineResponses(ResponsesAgent):
     def name():
         return "pale-research-offline"
 
+    async def run(self, instruction, environment, context):
+        self.sid = await session_id(environment)
+        return await super().run(instruction, environment, context)
+
     @asynccontextmanager
     async def client(self):
         if os.environ.get("OPENAI_API_KEY"):
@@ -234,10 +236,6 @@ class OfflineResponses(ResponsesAgent):
         yield
 
     async def request(self, payload):
-        prior = [x for x in payload["input"] if x.get("type") == "function_call_output"]
-        if len(prior) < 2:
-            tool = ("chat_history", "files_list")[len(prior)]
-            output = {"type": "function_call", "name": tool, "arguments": "{}", "call_id": "test-" + tool}
-        else:
-            output = {"type": "message", "role": "assistant", "content": []}
+        from offline_text_probe import next_output
+        output = next_output(self.sid, payload)
         return {"model": MODEL, "status": "completed", "output": [output]}
