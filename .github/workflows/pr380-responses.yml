@@ -5,8 +5,8 @@ on:
     inputs:
       mode:
         type: choice
-        description: Offline preflight, or one fresh pair on the pinned revision
-        options: [preflight, pair-397da10]
+        description: Repeat the offline hint check or resume only the missing hinted trial
+        options: [preflight, resume-hinted-397da10]
         required: true
         default: preflight
       revision:
@@ -14,6 +14,10 @@ on:
         type: string
         required: true
         default: "397da108e0a34d94f1bb26f458d123fc46747fd6"
+      pending:
+        description: Compressed preverified E5 request for the completed unhinted snapshot
+        required: false
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -72,8 +76,16 @@ jobs:
         run: |
           set -euo pipefail
           bash "$GITHUB_WORKSPACE/control/controller380/run.sh" preflight
-      - name: One independent unhinted rollout and one fixed hint
-        if: inputs.mode == 'pair-397da10'
+      - name: Judge only the saved unhinted snapshot without repeating the agent trial
+        if: inputs.mode == 'resume-hinted-397da10'
+        working-directory: task
+        shell: bash
+        env:
+          OPENAI_API_KEY: ${{ secrets.PALE380_PERSONAL_OPENAI_API_KEY }}
+          SAVED_REQUEST: ${{ inputs.pending }}
+        run: python "$GITHUB_WORKSPACE/control/controller380/saved_judge.py"
+      - name: Run the missing fixed hint only
+        if: inputs.mode == 'resume-hinted-397da10'
         working-directory: task
         shell: bash
         env:

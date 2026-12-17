@@ -19,19 +19,24 @@ if [[ "$1" == preflight ]]; then
   done
   (cd "$tasks" && find . -type f -print0 | sort -z | xargs -0 sha256sum) > "$ev/input.sha256"
   python -c 'import meter,judge; assert meter.price(dict(input_tokens=2,output_tokens=1,total_tokens=3,input_tokens_details=dict(cached_tokens=1)))==484'
-  for mode in allowed denied missing hinted; do
+  for mode in hinted; do
     arm=unhinted
     if [[ "$mode" == hinted ]]; then arm=hinted; fi
     harbor run --yes --no-force-build --max-retries 0 -p "$tasks/$arm"       -a offline:OfflineResponses -m openai/gpt-6.2-astra --ak mode="$mode"       --jobs-dir "$ev/offline" --job-name "$mode" || test "$mode" == missing
   done
-  python "$package/authoring/responses/check_offline.py" "$ev/offline" > "$ev/checks.json"
-  echo 'All four three-session controls verified'
+  python - "$ev/offline" > "$ev/checks.json" <<'PY'
+import json,sys
+from pathlib import Path
+from check_offline import check_job
+print(json.dumps(dict(model_rollouts=0,controls=dict(hinted=check_job(Path(sys.argv[1]),"hinted")))))
+PY
+  echo 'Repeated hinted three-session control verified'
   exit 0
 fi
 test "$1" == execute
 : "${OPENAI_API_KEY:?Personal credential required}"
 test -s "$ev/checks.json"
-for arm in unhinted hinted; do
+for arm in hinted; do
   trial="$arm-1"
   test ! -e "$ev/jobs/$trial"
   (cd "$tasks" && sha256sum --quiet -c "$ev/input.sha256")

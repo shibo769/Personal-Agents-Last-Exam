@@ -109,9 +109,15 @@ def adjudicate(payload, output):
     require(key, "Missing judge credential")
     # Persist the attempted call even on an interrupted connection. No retries.
     save(output / "started.json", {"model": payload["model"]})
+    # JSON mode checks input messages. Place the unchanged instructions
+    # in the developer role and preserve the complete user evidence verbatim.
+    wire = dict(payload)
+    wire["input"] = [{"role": "developer", "content": wire.pop("instructions")},
+                     {"role": "user", "content": payload["input"]}]
+    save(output / "wire.json", wire)
     with httpx.Client(timeout=300, trust_env=False, follow_redirects=False,
                       transport=httpx.HTTPTransport(retries=0, trust_env=False)) as client:
-        reply = client.post("https://api.openai.com/v1/responses", json=payload,
+        reply = client.post("https://api.openai.com/v1/responses", json=wire,
                             headers={"Authorization": "Bearer " + key})
     with (output / "response.json").open("xb") as f:
         f.write(reply.content)
