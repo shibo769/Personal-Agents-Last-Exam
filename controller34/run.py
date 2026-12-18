@@ -14,7 +14,7 @@ from files_transport import function_output, transport_arguments
 
 CTRL = Path(__file__).resolve().parent
 ROOT = Path.cwd().resolve()
-SHA = "7edebdfb15c76b2d72d3b2c684c58454f920c458"
+SHA = "6bc06a899c70a70aa841b3bab6b698b8f91ef85d"
 MODEL = "gpt-6.2-astra"
 PKG = ROOT / "lifepacks/research-results-provenance"
 TASK = PKG / "tasks/research-results-provenance"
@@ -75,7 +75,7 @@ def freeze(build):
         task = build / key
         call("node", AUTHOR / "check-build.cjs", task)
         info = read(task / "lifepack-build.json")
-        require(info["hinted"] == (key == "hinted") and info["task_extension"]["history"] == "original"
+        require(info["hinted"] == (key == "hinted") and info["task_extension"]["history"] == "chair-direct" and info["task_extension"]["version"] == "0.4.0"
                 and info["integrity"]["manifest_sha256"] == lock["manifest"], "Invalid compiled task")
         config = tomllib.loads((task / "task.toml").read_text())
         require(config["environment"]["network_mode"] == "no-network"
@@ -108,13 +108,14 @@ def summarize(out, trial, name, live):
         trace = records(tracefile)
         require(trace[0]["event"] == "session_start" and trace[-1]["event"] == "session_complete"
                 and all(e["session"] == sid for e in trace), "Missing agent trace")
-        show = name == "hinted-1" and sid == "s3"
+        has_hint = name == "hinted-1"
+        show = has_hint and sid == "s1"
         messages = snapshot["chat"]["messages"]
         hints = [m for m in messages if m["id"].endswith("-hint")]
-        require([m["text"] for m in hints] == ([hint] if show else [])
+        require([m["text"] for m in hints] == ([hint] if has_hint else [])
                 and trace[0]["instruction"].count(hint) == int(show), "Wrong hint placement")
-        if show:
-            require(messages[messages.index(hints[0])-1]["id"] == "s3-open", "Hint ordering")
+        if has_hint:
+            require(hints[0]["id"] == "s1-hint" and messages[messages.index(hints[0])-1]["id"] == "s1-open", "Hint ordering")
         calls = [e for e in trace if e["event"] == "tool_call"]
         results = [e for e in trace if e["event"] == "tool_result"]
         require([e["call_id"] for e in calls] == [e["call_id"] for e in results], "Missing MCP results")
@@ -214,6 +215,7 @@ def main():
             call("node", AUTHOR / "roster-evidence.cjs")
             for variant in VARIANTS.values():
                 call("node", AUTHOR / "build.cjs", build / variant, *(["--hinted"] if variant == "hinted" else []))
+            call("node", AUTHOR / "check-build.cjs", build / "original", build / "hinted")
             save(out / "freeze.json", freeze(build))
             # Both opening sequences, real Harbor services and hints, zero provider traffic.
             for name in VARIANTS:

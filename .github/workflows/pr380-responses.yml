@@ -1,31 +1,31 @@
 name: PALE 34 frozen Responses pair
-run-name: "PALE 34 / ${{ inputs.mode }} / 7edebdf"
+run-name: "PALE 34 / ${{ inputs.mode }} / 6bc06a8"
 on:
   workflow_dispatch:
     inputs:
       mode:
         type: choice
         description: Offline preflight, or one fresh pair on the pinned revision
-        options: [preflight, pair-7edebdf]
+        options: [preflight, pair-6bc06a8]
         required: true
         default: preflight
       revision:
         description: Exact task SHA
         type: string
         required: true
-        default: "7edebdfb15c76b2d72d3b2c684c58454f920c458"
+        default: "6bc06a899c70a70aa841b3bab6b698b8f91ef85d"
 permissions:
   contents: read
 concurrency:
-  group: frozen-pair-34-7edebdf
+  group: frozen-pair-34-6bc06a8
   cancel-in-progress: false
 jobs:
   pair:
-    if: github.repository == 'shibo769/Personal-Agents-Last-Exam' && github.actor == 'shibo769' && github.ref == 'refs/heads/validation/dec17-34-v3' && github.run_attempt == 1 && inputs.revision == '7edebdfb15c76b2d72d3b2c684c58454f920c458'
+    if: github.repository == 'shibo769/Personal-Agents-Last-Exam' && github.actor == 'shibo769' && github.ref == 'refs/heads/validation/dec18-34-v4' && github.run_attempt == 1 && inputs.revision == '6bc06a899c70a70aa841b3bab6b698b8f91ef85d'
     runs-on: ubuntu-24.04
     timeout-minutes: 140
     env:
-      PIN: 7edebdfb15c76b2d72d3b2c684c58454f920c458
+      PIN: 6bc06a899c70a70aa841b3bab6b698b8f91ef85d
       PYTHONDONTWRITEBYTECODE: "1"
       HARBOR_TELEMETRY: "0"
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
@@ -44,7 +44,7 @@ jobs:
         with:
           persist-credentials: false
           path: task
-          ref: "7edebdfb15c76b2d72d3b2c684c58454f920c458"
+          ref: "6bc06a899c70a70aa841b3bab6b698b8f91ef85d"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '22'
@@ -72,7 +72,7 @@ jobs:
           set -euo pipefail
           python "$GITHUB_WORKSPACE/control/controller34/run.py" --out "$RUNNER_TEMP/evidence" --mode preflight
       - name: One independent unhinted rollout and one fixed hint
-        if: inputs.mode == 'pair-7edebdf'
+        if: inputs.mode == 'pair-6bc06a8'
         working-directory: task
         shell: bash
         env:

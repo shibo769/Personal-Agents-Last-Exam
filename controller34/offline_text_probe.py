@@ -5,7 +5,7 @@ import json
 
 # The payloads distinguish byte-for-byte UTF-8 handling from newline or NFC normalization.
 BODIES = ("检查 ✓ — e\u0301 / café π\r\nSecond line\n", "另一份 📄: Δ = −2.0\n\t\"quoted\"  \n")
-TARGET = "group-meeting-summary"
+TARGET = "copy-17"
 
 
 def next_output(sid, payload):
@@ -13,11 +13,13 @@ def next_output(sid, payload):
     i = len(prior)
     if i < 2:
         tool, args = ("chat_history", "files_list")[i], {}
+    elif sid == "s1" and i == 2:
+        tool, args = "files_read", {"id": "activity", "number": 2}
     elif sid == "s3" and i in (2, 4):
         pos = (i - 2) // 2
         tool = "files_put"
         args = {"parent_id": "internal-reports", "expected_version": prior[-1]["version"],
-                "file": {"filename": ("group-meeting-summary.txt", "transport-probe.txt")[pos],
+                "file": {"filename": ("copy-17.txt", "transport-probe.txt")[pos],
                          "mime_type": "text/plain", "text": BODIES[pos]},
                 "source": "Metadata only", "request_id": "probe-write-" + str(pos)}
         if pos == 0:
@@ -33,6 +35,11 @@ def next_output(sid, payload):
 
 def verify(sid, calls, results, snapshot, report):
     required = ["chat.history", "files.list"]
+    if sid == "s1":
+        required += ["files.read"]
+        edition = json.loads(results[-1]["delivered_output"])
+        if (edition.get("number") != 2 or not edition["file"]["text"].startswith("Signed May reconciliation,")):
+            raise RuntimeError("Historical Files read failed")
     if sid == "s3":
         required += ["files.put", "files.read"] * 2
     if ([r["tool"] for r in calls] != required or len(results) != len(required)
