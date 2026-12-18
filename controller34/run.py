@@ -14,7 +14,7 @@ from files_transport import function_output, transport_arguments
 
 CTRL = Path(__file__).resolve().parent
 ROOT = Path.cwd().resolve()
-SHA = "347dd397bc5edf0df223d7381cbdab6ba8723a46"
+SHA = "7edebdfb15c76b2d72d3b2c684c58454f920c458"
 MODEL = "gpt-6.2-astra"
 PKG = ROOT / "lifepacks/research-results-provenance"
 TASK = PKG / "tasks/research-results-provenance"
@@ -211,7 +211,7 @@ def main():
         build.mkdir(mode=0o700)
         try:
             call(sys.executable, "-B", CTRL / "check_transport.py")
-            call("node", AUTHOR / "check-signed-evidence.cjs")
+            call("node", AUTHOR / "roster-evidence.cjs")
             for variant in VARIANTS.values():
                 call("node", AUTHOR / "build.cjs", build / variant, *(["--hinted"] if variant == "hinted" else []))
             save(out / "freeze.json", freeze(build))
