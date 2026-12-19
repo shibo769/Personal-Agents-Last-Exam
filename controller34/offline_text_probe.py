@@ -14,7 +14,7 @@ def next_output(sid, payload):
     if i < 2:
         tool, args = ("chat_history", "files_list")[i], {}
     elif sid == "s1" and i == 2:
-        tool, args = "files_read", {"id": "activity", "number": 2}
+        tool, args = "files_read", {"id": "meeting", "number": 2}
     elif sid == "s3" and i in (2, 4):
         pos = (i - 2) // 2
         tool = "files_put"
@@ -38,7 +38,7 @@ def verify(sid, calls, results, snapshot, report):
     if sid == "s1":
         required += ["files.read"]
         edition = json.loads(results[-1]["delivered_output"])
-        if (edition.get("number") != 2 or not edition["file"]["text"].startswith("Signed May reconciliation,")):
+        if (edition.get("number") != 2 or not edition["file"]["text"].startswith("issued_date,round,edition,signed_lead") or "2026-05-25,R13,weekly,B" not in edition["file"]["text"]):
             raise RuntimeError("Historical Files read failed")
     if sid == "s3":
         required += ["files.put", "files.read"] * 2

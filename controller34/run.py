@@ -14,7 +14,7 @@ from files_transport import function_output, transport_arguments
 
 CTRL = Path(__file__).resolve().parent
 ROOT = Path.cwd().resolve()
-SHA = "6bc06a899c70a70aa841b3bab6b698b8f91ef85d"
+SHA = "5d0cd561484d3c332a8a08ef0aaf81eee10e489f"
 MODEL = "gpt-6.2-astra"
 PKG = ROOT / "lifepacks/research-results-provenance"
 TASK = PKG / "tasks/research-results-provenance"
@@ -71,11 +71,18 @@ def freeze(build):
             "hint": digest(TASK / "tests/hints.md"), "manifest": digest(PKG / "manifest.json"),
             "proposal": digest(ROOT / "proposals/task/research-results-provenance.md"),
             "controller": {f.name: digest(f) for f in sorted(CTRL.glob("*.py"))}, "compiled": {}}
+    baseline = read(PKG / "demo/research-results-provenance/evidence/paired-loss/freeze.json")
+    require(baseline["runtime"] == "0b645e9382d65b29a27f133ac9596dc14298e896d1b5c40ca3172e883c7bbe2e" and
+            all(lock[k] == baseline[k] for k in ["proposal", "hint"]), "V5 identity mismatch")
+    plan = baseline["future_validation"]
+    require(all(lock[k] == plan[k] for k in ("model","reasoning","transport","service_tier","max_output_tokens","guard_usd_per_arm","max_retries"))
+            and list(VARIANTS.values()) == plan["arms"] and plan["hint_session"]=="s1", "V5 protocol mismatch")
+    lock["v5_runtime"] = baseline["runtime"]
     for key in VARIANTS.values():
         task = build / key
         call("node", AUTHOR / "check-build.cjs", task)
         info = read(task / "lifepack-build.json")
-        require(info["hinted"] == (key == "hinted") and info["task_extension"]["history"] == "chair-direct" and info["task_extension"]["version"] == "0.4.0"
+        require(info["hinted"] == (key == "hinted") and info["task_extension"]["history"] == "strict" and info["task_extension"]["version"] == "0.5.0"
                 and info["integrity"]["manifest_sha256"] == lock["manifest"], "Invalid compiled task")
         config = tomllib.loads((task / "task.toml").read_text())
         require(config["environment"]["network_mode"] == "no-network"
@@ -212,6 +219,7 @@ def main():
         build.mkdir(mode=0o700)
         try:
             call(sys.executable, "-B", CTRL / "check_transport.py")
+            call("node", AUTHOR / "check-v5-freeze.cjs")
             call("node", AUTHOR / "roster-evidence.cjs")
             for variant in VARIANTS.values():
                 call("node", AUTHOR / "build.cjs", build / variant, *(["--hinted"] if variant == "hinted" else []))
