@@ -17,7 +17,7 @@ from mcp_bridge import MCPBridge
 from files_transport import function_output, function_schema, transport_arguments
 
 
-MODEL = "gpt-6.2-astra"
+MODEL = "gpt-6-astra"
 ENDPOINT = "https://api.openai.com/v1/responses"
 TOOLS = {
     "files": {"files.list", "files.get", "files.read", "files.put", "files.trash",

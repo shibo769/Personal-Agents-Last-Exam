@@ -6,7 +6,7 @@ on:
       mode:
         type: choice
         description: Offline preflight, or one fresh pair on the pinned revision
-        options: [preflight, pair-5d0cd56]
+        options: [preflight, pair-gpt6-5d0cd56]
         required: true
         default: preflight
       revision:
@@ -17,15 +17,16 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: frozen-pair-34-5d0cd56
+  group: frozen-pair-34-gpt6-5d0cd56
   cancel-in-progress: false
 jobs:
   pair:
-    if: github.repository == 'shibo769/Personal-Agents-Last-Exam' && github.actor == 'shibo769' && github.ref == 'refs/heads/validation/dec19-34-v5' && github.run_attempt == 1 && inputs.revision == '5d0cd561484d3c332a8a08ef0aaf81eee10e489f'
+    if: github.repository == 'shibo769/Personal-Agents-Last-Exam' && github.actor == 'shibo769' && github.ref == 'refs/heads/validation/dec20-34-v5-gpt6' && github.run_attempt == 1 && inputs.revision == '5d0cd561484d3c332a8a08ef0aaf81eee10e489f'
     runs-on: ubuntu-24.04
     timeout-minutes: 140
     env:
       PIN: 5d0cd561484d3c332a8a08ef0aaf81eee10e489f
+      PR_HEAD: 96b6770b4d491b5e03db13fafbd65a43fb2fdc45
       PYTHONDONTWRITEBYTECODE: "1"
       HARBOR_TELEMETRY: "0"
       LITELLM_LOCAL_MODEL_COST_MAP: "True"
@@ -55,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$PIN"
-          test "$(git ls-remote origin refs/heads/task/research-results-provenance | cut -f1)" = "$PIN"
+          test "$(git ls-remote origin refs/heads/task/research-results-provenance | cut -f1)" = "$PR_HEAD"
           test "$(git -C ../control rev-parse HEAD)" = "$GITHUB_SHA"
           openssl x509 -in ../control/recipient.pem -noout -checkend 86400
           python3 -m venv "$RUNNER_TEMP/harbor"
@@ -72,7 +73,7 @@ jobs:
           set -euo pipefail
           python "$GITHUB_WORKSPACE/control/controller34/run.py" --out "$RUNNER_TEMP/evidence" --mode preflight
       - name: One independent unhinted rollout and one fixed hint
-        if: inputs.mode == 'pair-5d0cd56'
+        if: inputs.mode == 'pair-gpt6-5d0cd56'
         working-directory: task
         shell: bash
         env:
@@ -80,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$OPENAI_API_KEY"
-          test "$(git ls-remote origin refs/heads/task/research-results-provenance | cut -f1)" = "$PIN"
+          test "$(git ls-remote origin refs/heads/task/research-results-provenance | cut -f1)" = "$PR_HEAD"
           python "$GITHUB_WORKSPACE/control/controller34/run.py" --out "$RUNNER_TEMP/evidence" --mode execute
       - name: Encrypt the raw evidence for local review
         if: always()

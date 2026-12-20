@@ -15,7 +15,7 @@ def remaining():
 
 
 def estimate(usage):
-    # https://developers.openai.com/api/docs/models/gpt-6.2-astra
+    # https://developers.openai.com/api/docs/models/gpt-6-astra
     if not isinstance(usage, dict):
         raise RuntimeError("No provider usage available")
     inputs = usage.get("input_tokens")
@@ -26,9 +26,9 @@ def estimate(usage):
     if not all(type(x) is int and x >= 0 for x in (inputs, outputs, hits, writes)) or hits + writes > inputs:
         raise RuntimeError("Malformed provider usage")
     long = inputs > 272_000
-    # 30-minute writes are $10/M vs ordinary $8/M. No extended retention.
-    tenths = (80 * (inputs - hits - writes) + 4 * hits + 100 * writes) * (2 if long else 1)
-    tenths += (600 if long else 400) * outputs
+    # 30-minute writes are $12.50/M vs ordinary $10/M. No extended retention.
+    tenths = (100 * (inputs - hits - writes) + 10 * hits + 125 * writes) * (2 if long else 1)
+    tenths += (750 if long else 500) * outputs
     return (tenths + 9) // 10
 
 

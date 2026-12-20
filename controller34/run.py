@@ -15,7 +15,7 @@ from files_transport import function_output, transport_arguments
 CTRL = Path(__file__).resolve().parent
 ROOT = Path.cwd().resolve()
 SHA = "5d0cd561484d3c332a8a08ef0aaf81eee10e489f"
-MODEL = "gpt-6.2-astra"
+MODEL = "gpt-6-astra"
 PKG = ROOT / "lifepacks/research-results-provenance"
 TASK = PKG / "tasks/research-results-provenance"
 AUTHOR = PKG / "authoring"
@@ -74,7 +74,9 @@ def freeze(build):
     baseline = read(PKG / "demo/research-results-provenance/evidence/paired-loss/freeze.json")
     require(baseline["runtime"] == "0b645e9382d65b29a27f133ac9596dc14298e896d1b5c40ca3172e883c7bbe2e" and
             all(lock[k] == baseline[k] for k in ["proposal", "hint"]), "V5 identity mismatch")
-    plan = baseline["future_validation"]
+    previous = baseline["future_validation"]
+    require(previous["model"] == "gpt-6.2-astra" and MODEL == "gpt-6-astra", "Wrong model comparison")
+    plan = {**previous, "model": "gpt-6-astra"}
     require(all(lock[k] == plan[k] for k in ("model","reasoning","transport","service_tier","max_output_tokens","guard_usd_per_arm","max_retries"))
             and list(VARIANTS.values()) == plan["arms"] and plan["hint_session"]=="s1", "V5 protocol mismatch")
     lock["v5_runtime"] = baseline["runtime"]
@@ -93,6 +95,16 @@ def freeze(build):
             require(not f.is_symlink(), "Unexpected symlink")
             if f.is_file():
                 tree[f.relative_to(task).as_posix()] = [f.stat().st_mode & 0o777, digest(f)]
+    # Compare the actual two variant trees to the earlier V5 batch before using a provider.
+    # Session nonce envelopes and their receipt names are fresh in each build.
+    import re
+    pinned = {'original': '8163ce42a4c2349379cd5e0002ea1591311d002dca9b3a6c5dde5e3b88f3bf34', 'hinted': '90441bb0dc3f3d94366f811b83a5272fbe8ec6243ddd4236c00f8a848d24dd64'}
+    for key, tree in lock["compiled"].items():
+        stable = {p: v for p, v in tree.items() if not re.fullmatch(
+            r"environment/pale-task/private/steps/0[0-2]-[0-9a-f]{64}|steps/s[123]/workdir/\.pale-step\.json", p)}
+        require(len(tree) - len(stable) == 6 and
+                hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest() == pinned[key],
+                "Compiled V5 inputs differ from the previous batch")
     return lock
 
 
