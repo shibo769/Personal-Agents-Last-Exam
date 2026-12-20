@@ -1,0 +1,19 @@
+name: Stop delayed CP21 dispatch 50673356457
+on:
+  workflow_run:
+    workflows: ["PALE 379 frozen Astra pair"]
+    branches: [main]
+    types: [in_progress]
+permissions: {}
+jobs:
+  stop-old-request:
+    if: github.repository == 'shibo769/Personal-Agents-Last-Exam' && github.event.workflow_run.id == 50673356457 && github.event.workflow_run.head_sha == '28ff522300ec56c420b8802f1c08cb49137fd211'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel only the superseded dispatch during credential-free preflight
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST repos/shibo769/Personal-Agents-Last-Exam/actions/runs/50673356457/cancel
