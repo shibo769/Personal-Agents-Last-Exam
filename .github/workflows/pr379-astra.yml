@@ -1,5 +1,5 @@
 name: PALE 379 frozen Astra pair
-run-name: 'PALE 379 / ${{ inputs.mode }} / fa99294'
+run-name: 'PALE 379 / ${{ inputs.mode }} / aed58b9'
 on:
   workflow_dispatch:
     inputs:
@@ -8,11 +8,11 @@ on:
         required: true
         default: offline
         type: choice
-        options: [offline, live-pair-fa99294]
+        options: [offline, live-pair-aed58b9]
 permissions:
   contents: read
 concurrency:
-  group: cp21-astra-fa99294
+  group: cp21-astra-aed58b9
   cancel-in-progress: false
 jobs:
   verify:
@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 90
     env:
       PACKAGE: lifepacks/reconcile-simulation-run-permissions
-      PIN: fa9929451c4063afc33849de181b727fc3723d3c
+      PIN: aed58b9b017417a834b93fb0495c1928fa69d29f
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONUTF8: '1'
     steps:
@@ -49,6 +49,7 @@ jobs:
             echo "$rev $path"
           }
           export_tree shibo769/Personal-Agents-Last-Exam "$PIN" "$PACKAGE" work
+          git -C "$RUNNER_TEMP/src-$PIN" archive "$PIN" -- proposals/task/reconcile-simulation-run-permissions.md | tar -xf - -C work
           export_tree MatrAIx-ai/Personal-Agents-Last-Exam 0456db585e972581400709a81d501397f8e70858 runtime work
           export_tree MatrAIx-ai/Personal-Agents-Last-Exam 2c207b0a8f3e150f19c3f0f6365fc208cda79f5d apps/files work
           export_tree dipta007/Personal-Agents-Last-Exam bc4195a314d242ddb61165bd9fdb69f08aaedc2d apps/benchline work
@@ -64,28 +65,33 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/work/$PACKAGE"
+          python -B demo/reconcile-simulation-run-permissions/evidence/astra-r6/check.py
           python -B authoring/test_cp21_transport.py -v
           python -B authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/check"
           python -B - <<'PY'
           from pathlib import Path
           import json, os, hashlib
           base = Path(os.environ['RUNNER_TEMP'])
-          expected = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r5/offline.json').read_bytes())['freeze']
+          expected = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r6/offline.json').read_bytes())['freeze']
           x = json.loads((base/'check/summary.json').read_bytes())
+          lock = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r6/freeze.json').read_bytes())
+          assert lock['code_commit'] == 'beb2bc8b1a2c8d7c0031182b15d12d3f8c80e596' and len(lock['inputs']) == 80
+          assert lock['planned_guard_usd_per_trial'] == 3
+          assert x['freeze']['task_sha256'] == '78e6d7e57e956ddb410c049f8500622b80e525fa68dd658233f179d624cc64ae'
           assert x['qualification'] == 'offline only'
           assert x['freeze']['transport'] == 'responses-v1'
           for k,f in [('adapter','cp21_responses.py'), ('transport','cp21_transport.py')]:
               assert x['freeze'][k+'_sha256'] == hashlib.sha256((Path('authoring')/f).read_bytes()).hexdigest()
           assert all(x['freeze'][k] == v for k,v in expected.items() if k != 'started')
           assert [(r['arm'], r['hint_sessions']) for r in x['trials']] == [('unhinted',[]), ('hinted',['s3'])]
-          assert all((r['model_calls'], r['offline_replies'], r['calls']) == (0,54,[7,16,28]) for r in x['trials'])
+          assert all((r['model_calls'], r['offline_replies'], r['calls']) == (0,55,[7,17,28]) for r in x['trials'])
           assert all(r['score'] == 100 and r['text_write_count'] == 2 and not r['F1'] and not r['F2'] for r in x['trials'])
           assert all(hashlib.sha256(Path(n).read_bytes()).hexdigest() == h for n,h in json.loads(Path('manifest.json').read_bytes())['files'].items())
           print('Pinned task, runtime, rubric, harness and hints verified.')
           PY
       - name: Run one unhinted and one fixed-hint trial
         id: pair
-        if: inputs.mode == 'live-pair-fa99294'
+        if: inputs.mode == 'live-pair-aed58b9'
         shell: bash
         env:
           OPENAI_API_KEY: ${{ secrets.PALE380_PERSONAL_OPENAI_API_KEY }}
@@ -96,7 +102,7 @@ jobs:
           umask 077
           python -Bu authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/batch" --live --per-run-usd 3 > "$RUNNER_TEMP/controller.log" 2>&1
       - name: Encrypt complete or interrupted records for the contributor
-        if: always() && inputs.mode == 'live-pair-fa99294' && steps.pair.outcome != 'skipped'
+        if: always() && inputs.mode == 'live-pair-aed58b9' && steps.pair.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -116,15 +122,15 @@ jobs:
           node <<'JS'
           const fs = require('node:fs'), c = require('node:crypto');
           const pub = `-----BEGIN PUBLIC KEY-----
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA7Q2rwktXtWRnHrNUdvMF
-          gu2EOGpcjhnZnO2FF7l0+eIN677IjpZpmb0rKsmJixCw361egcfrCNsOUNxl6Mba
-          QfYmVMdOAQfsSMWqMefcyfVxqnIWnCwFhgE1WWzSGfbC+REYl9cjHpm0SkL45vfY
-          N2yWXjMSheCaykmlPOlxtoD9w9bBDI/+EcVs5zn5R6Yck+AEh8U/7hjxy8RatBR4
-          WJhGNzHWAc8mw3MAVOuEk1C9SRsBL+StH74VB8GImBs6MiZ4wVFNUycJIBaQgK8X
-          L3DBzrPV1TH43wTpSs0wGLCddAkz4kgHSBlAwx0/kED2U77QU0JnEP9pjCoauMf+
-          ULArUj8PIcgeWNr1ncueSdd7I0+jTU4y9QDmlDCoZCAYIU/JskuniBlCRWnizR6M
-          vFRUs1B+IIA0Cm+edpbEWrujbTxuDeP3E87K0crzKTMF8FEH7wn0hdRid4vEiU+c
-          U79Fb+UU+hUUzoOWE08m6g4w5dqtE0nIx9KB7FAUpmBVAgMBAAE=
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAsyq7WUX8DQNMo3/6/caX
+          kptMmLQYjtM9IfdRWnERLjC/pToED4RJFKxB9oV9nt6gVvMgtqTlYqlwqm3L85wL
+          Sdx2CcWG86hyLUiPhe8wkpBCvbglF4w9TKiAJ7onl9TcT95pDWMTP2dbchUVuevM
+          6XECD5ApBcWEYqm5eQ+2LtFeIRQJweWGLae+iP4eTyJ2NPFdjoID+I7uxziHSNPh
+          1GPK172aDTGLUwjKXvc7U7G9umwxymH0+yDvpu1gNSD8ClWcCiYNeDUv50YYqCgQ
+          e+f0L0IPgz8qHMMC4CHybMn21+dN9n9i2P8u3ViOobAO7r/ckiQgbfuo3unGQKaJ
+          7XI1xktdFOjSjz0wzPUjtDrINDljyLC55j+xjNP4Fy/c42Fz2uNd7Tln2y45drF2
+          lAdKSjMP3y0pvPjMsvxNZXV/iqudX8g9E+I8BYA4EgSWXOTPBkMAFUNkC9Mw2HA/
+          Uvon3HYbJdOdNY/adzjHR5TnJOH+k0aedh+dEJMDEtMFAgMBAAE=
           -----END PUBLIC KEY-----`;
           const key = c.randomBytes(32), iv = c.randomBytes(12);
           const cipher = c.createCipheriv('aes-256-gcm', key, iv);
@@ -134,9 +140,9 @@ jobs:
           JS
           sha256sum cp21.enc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always() && inputs.mode == 'live-pair-fa99294' && steps.pair.outcome != 'skipped'
+        if: always() && inputs.mode == 'live-pair-aed58b9' && steps.pair.outcome != 'skipped'
         with:
-          name: cp21-fa99294-${{ github.run_id }}
+          name: cp21-aed58b9-${{ github.run_id }}
           path: ${{ runner.temp }}/cp21.enc
           if-no-files-found: error
           retention-days: 7
