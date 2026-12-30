@@ -1,18 +1,18 @@
 name: PALE 379 frozen Astra pair
-run-name: 'PALE 379 R9 / ${{ inputs.mode }} / 740fc4a'
+run-name: 'PALE 379 R10 / ${{ inputs.mode }} / 0c7f15e'
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Offline check or one authorized pair with a USD 3 guard per trial
+        description: Offline check or one authorized pair with a USD 5 estimated guard per trial
         required: true
         default: offline
         type: choice
-        options: [offline, live-pair-740fc4a]
+        options: [offline, live-pair-0c7f15e]
 permissions:
   contents: read
 concurrency:
-  group: cp21-astra-740fc4a
+  group: cp21-astra-0c7f15e
   cancel-in-progress: false
 jobs:
   verify:
@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 90
     env:
       PACKAGE: lifepacks/reconcile-simulation-run-permissions
-      PIN: 740fc4a3f02e2f12157458e3c270823a2a638691
+      PIN: 0c7f15e34bee1d33b1ec0a09902ec3893a488f7d
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONUTF8: '1'
     steps:
@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/work/$PACKAGE"
-          python -B demo/reconcile-simulation-run-permissions/evidence/astra-r9/check.py
+          python -B demo/reconcile-simulation-run-permissions/evidence/astra-r10/check.py
           node authoring/test-registration.cjs
           python -B authoring/test_cp21_transport.py -v
           python -B authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/check"
@@ -74,14 +74,14 @@ jobs:
           from pathlib import Path
           import json, os, hashlib
           base = Path(os.environ['RUNNER_TEMP'])
-          expected = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r9/offline.json').read_bytes())['freeze']
+          expected = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r10/offline.json').read_bytes())['freeze']
           x = json.loads((base/'check/summary.json').read_bytes())
-          lock = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r9/freeze.json').read_bytes())
-          assert lock['code_commit'] == 'd73a3908b060a916b13eb83da97fc6c6a96018a2' and len(lock['inputs']) == 81
+          lock = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r10/freeze.json').read_bytes())
+          assert lock['code_commit'] == 'd38e9c5ad5c7db86338bf67a4158d4930c01f348' and len(lock['inputs']) == 103
           assert lock['planned_guard_usd_per_trial'] == 3 and lock['hint_sessions'] == ['s1']
           assert lock['planned_model'] == 'gpt-6-astra' and lock['effort'] == 'high'
           assert x['freeze']['hint'] == lock['hint'] and x['freeze']['hint_sessions'] == ['s1']
-          assert x['freeze']['task_sha256'] == '761678a6292f618fad0bd25e57610cab6ca9b9f96735683107747cc100d885ce'
+          assert x['freeze']['task_sha256'] == '23171da742dffa2c56505ce79fbe25f6a5f100929fa31ebf851046011c4f7102'
           assert x['qualification'] == 'offline only'
           assert x['freeze']['transport'] == 'responses-v1'
           assert x['freeze']['max_completion_tokens'] == 16384
@@ -90,33 +90,35 @@ jobs:
           assert x['freeze']['runtime_sha256'] == lock['runtime_sha256']
           budget = json.loads((base/'wire-budget.json').read_bytes())
           assert budget['actual_model_calls'] == 0 and budget['guard_usd_per_trial'] == 3
-          reference = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r9/wire-budget.json').read_bytes())
-          assert budget['assumed_output'] == reference['assumed_output'] and budget['sessions'] == [4,3,4]
-          plans = budget['scenarios_by_assumed_bytes_per_input_token']
+          reference = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r10/wire-budget.json').read_bytes())
+          assert budget['assumed_output'] == reference['assumed_output']
+          assert budget['sessions'] == reference['sessions'] == {'unhinted':[7,3,4],'hinted':[5,3,4]}
+          # Preserve the frozen USD 3 sensitivity analysis. Recheck the new live limit in memory.
+          import sys, runpy
+          sys.path.insert(0, 'authoring')
+          project = runpy.run_path('authoring/wire-budget.py')['project']
+          project.__globals__['LIMIT'] = 5_000_000
           for arm in ('unhinted', 'hinted'):
-              # R9 can hit the guard at request 11 at higher input densities.
-              # Bound size variation from run-specific IDs against the frozen script.
               before = reference['wire_input_bytes'][arm]
               after = budget['wire_input_bytes'][arm]
-              assert len(after) == len(before) == 11 and all(abs(b-a) <= 128 for b,a in zip(before,after))
-              assert plans['4']['baseline'][arm]['blocked_at'] is None
-              assert plans['4']['baseline'][arm]['peak_preflight_usd'] < 3
-              assert plans['3']['baseline'][arm]['full_arm_usd'] < 3
-          for density, plan in plans.items():
-              print('Offline assumptions', density, 'bytes/token, pair USD', plan['baseline']['hypothetical_pair_usd'],
-                    'preflight stops', [plan['baseline'][k]['blocked_at'] for k in ('unhinted','hinted')])
+              assert len(after) == len(before) == sum(budget['sessions'][arm])
+              assert all(abs(b-a) <= 128 for b,a in zip(before,after))
+              for density in (4, 3.5, 3):
+                  baseline = project(after,'baseline',density,arm)
+                  print(arm, density, 'bytes/token, USD', baseline['full_arm_usd'], 'reserved peak', baseline['peak_preflight_usd'])
+                  assert baseline['blocked_at'] is None
           for k,f in [('adapter','cp21_responses.py'), ('transport','cp21_transport.py')]:
               assert x['freeze'][k+'_sha256'] == hashlib.sha256((Path('authoring')/f).read_bytes()).hexdigest()
           assert all(x['freeze'][k] == v for k,v in expected.items() if k != 'started')
           assert [(r['arm'], r['hint_sessions']) for r in x['trials']] == [('unhinted',[]), ('hinted',['s1'])]
-          assert [(r['model_calls'], r['offline_replies'], r['calls']) for r in x['trials']] == [(0,11,[7,4,9]), (0,11,[7,6,9])]
+          assert [(r['model_calls'], r['offline_replies'], r['calls']) for r in x['trials']] == [(0,14,[19,4,9]), (0,12,[13,4,9])]
           assert all(r['score'] == 100 and r['text_write_count'] == 2 and not r['F1'] and not r['F2'] for r in x['trials'])
           assert all(hashlib.sha256(Path(n).read_bytes()).hexdigest() == h for n,h in json.loads(Path('manifest.json').read_bytes())['files'].items())
           print('Pinned task, runtime, rubric, harness and hints verified.')
           PY
       - name: Run one unhinted and one fixed-hint trial
         id: pair
-        if: inputs.mode == 'live-pair-740fc4a'
+        if: inputs.mode == 'live-pair-0c7f15e'
         shell: bash
         env:
           OPENAI_API_KEY: ${{ secrets.PALE380_PERSONAL_OPENAI_API_KEY }}
@@ -125,9 +127,9 @@ jobs:
           test -n "$OPENAI_API_KEY"
           cd "$RUNNER_TEMP/work/$PACKAGE"
           umask 077
-          python -Bu authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/batch" --live --per-run-usd 3 > "$RUNNER_TEMP/controller.log" 2>&1
+          python -Bu authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/batch" --live --per-run-usd 5 > "$RUNNER_TEMP/controller.log" 2>&1
       - name: Encrypt complete or interrupted records for the contributor
-        if: always() && inputs.mode == 'live-pair-740fc4a' && steps.pair.outcome != 'skipped'
+        if: always() && inputs.mode == 'live-pair-0c7f15e' && steps.pair.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -165,9 +167,9 @@ jobs:
           JS
           sha256sum cp21.enc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always() && inputs.mode == 'live-pair-740fc4a' && steps.pair.outcome != 'skipped'
+        if: always() && inputs.mode == 'live-pair-0c7f15e' && steps.pair.outcome != 'skipped'
         with:
-          name: cp21-740fc4a-${{ github.run_id }}
+          name: cp21-0c7f15e-${{ github.run_id }}
           path: ${{ runner.temp }}/cp21.enc
           if-no-files-found: error
           retention-days: 7
