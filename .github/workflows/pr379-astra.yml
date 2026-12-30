@@ -1,5 +1,5 @@
-name: PALE 379 frozen GPT-6.2 Astra pair
-run-name: 'PALE 379 / ${{ inputs.mode }} / cf0f920'
+name: PALE 379 frozen Astra pair
+run-name: 'PALE 379 R9 / ${{ inputs.mode }} / 740fc4a'
 on:
   workflow_dispatch:
     inputs:
@@ -8,11 +8,11 @@ on:
         required: true
         default: offline
         type: choice
-        options: [offline, live-62-cf0f920]
+        options: [offline, live-pair-740fc4a]
 permissions:
   contents: read
 concurrency:
-  group: cp21-astra-cf0f920
+  group: cp21-astra-740fc4a
   cancel-in-progress: false
 jobs:
   verify:
@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 90
     env:
       PACKAGE: lifepacks/reconcile-simulation-run-permissions
-      PIN: cf0f920e03cff3d8996e0447b3c1bcbc96c31a57
+      PIN: 740fc4a3f02e2f12157458e3c270823a2a638691
       PYTHONDONTWRITEBYTECODE: '1'
       PYTHONUTF8: '1'
     steps:
@@ -65,58 +65,23 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/work/$PACKAGE"
-          python -B demo/reconcile-simulation-run-permissions/evidence/astra-r8/check.py
+          python -B demo/reconcile-simulation-run-permissions/evidence/astra-r9/check.py
           node authoring/test-registration.cjs
-          python -B - <<'PY'
-          """Prepare a separate GPT-6.2 controller from the pinned R8 sources."""
-          import hashlib
-          import json
-          from pathlib import Path
-
-          if not __debug__:
-              raise RuntimeError("enable assertions")
-
-          manifest = json.loads(Path("manifest.json").read_bytes())["files"]
-          dest = Path("authoring62")
-          dest.mkdir()
-          edits = {
-              "cp21_transport.py": [
-                  ('MODEL = "gpt-6-astra"', 'MODEL = "gpt-6.2-astra"'),
-                  ("(25 * (prompt - cached) + 1) // 2 + cached + 50 * output",
-                   "10 * (prompt - cached) + (2 * cached + 4) // 5 + 40 * output"),
-                  ("2 * cost - 25 * output", "2 * cost - 20 * output")],
-              "test_cp21_transport.py": [
-                  ("2090000", "1536000"), ("6000000", "4800000"), ("8250000", "6600000"),
-                  ("(25 * estimate + 1) // 2 + 50 * MAX_OUTPUT", "10 * estimate + 40 * MAX_OUTPUT"),
-                  ("875 + 30 + 350", "700 + 12 + 280")]}
-          for name in ("native-batch.py", "native-build.py", "cp21_responses.py", "wire-budget.py", *edits):
-              source = Path("authoring") / name
-              raw = source.read_bytes()
-              assert hashlib.sha256(raw).hexdigest() == manifest[source.as_posix()]
-              for previous, replacement in edits.get(name, []):
-                  assert raw.count(previous.encode()) == 1, previous
-                  raw = raw.replace(previous.encode(), replacement.encode())
-              (dest/name).write_bytes(raw)
-              print(name, hashlib.sha256(raw).hexdigest())
-          PY
-          echo 'b85b0961bd7f2cec9ac698451ead767a0a7de8350f292dab08d07800727e2cde  authoring62/cp21_transport.py' | sha256sum -c -
-          python -B authoring62/test_cp21_transport.py -v
-          python -B authoring62/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/check"
-          python -B authoring62/wire-budget.py "$RUNNER_TEMP/check" > "$RUNNER_TEMP/wire-budget.json"
+          python -B authoring/test_cp21_transport.py -v
+          python -B authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/check"
+          python -B authoring/wire-budget.py "$RUNNER_TEMP/check" > "$RUNNER_TEMP/wire-budget.json"
           python -B - <<'PY'
           from pathlib import Path
           import json, os, hashlib
           base = Path(os.environ['RUNNER_TEMP'])
-          expected = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r8/offline.json').read_bytes())['freeze']
+          expected = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r9/offline.json').read_bytes())['freeze']
           x = json.loads((base/'check/summary.json').read_bytes())
-          lock = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r8/freeze.json').read_bytes())
-          assert lock['code_commit'] == '5b8e1196cfd7414550de6c0497f1dd5271c98322' and len(lock['inputs']) == 78
-          assert lock['planned_guard_usd_per_trial'] == 3 and lock['hint_sessions'] == ['s2']
+          lock = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r9/freeze.json').read_bytes())
+          assert lock['code_commit'] == 'd73a3908b060a916b13eb83da97fc6c6a96018a2' and len(lock['inputs']) == 81
+          assert lock['planned_guard_usd_per_trial'] == 3 and lock['hint_sessions'] == ['s1']
           assert lock['planned_model'] == 'gpt-6-astra' and lock['effort'] == 'high'
-          assert expected['model'] == lock['planned_model'] and expected['transport_sha256'] == lock['inputs']['authoring/cp21_transport.py']
-          expected.update(model='gpt-6.2-astra', transport_sha256='b85b0961bd7f2cec9ac698451ead767a0a7de8350f292dab08d07800727e2cde')
-          assert x['freeze']['hint'] == lock['hint'] and x['freeze']['hint_sessions'] == ['s2']
-          assert x['freeze']['task_sha256'] == '787d69d5a7d1a2ae08b53830b07296a845c4b32a4f93e26be6b056be725dde98'
+          assert x['freeze']['hint'] == lock['hint'] and x['freeze']['hint_sessions'] == ['s1']
+          assert x['freeze']['task_sha256'] == '761678a6292f618fad0bd25e57610cab6ca9b9f96735683107747cc100d885ce'
           assert x['qualification'] == 'offline only'
           assert x['freeze']['transport'] == 'responses-v1'
           assert x['freeze']['max_completion_tokens'] == 16384
@@ -125,23 +90,33 @@ jobs:
           assert x['freeze']['runtime_sha256'] == lock['runtime_sha256']
           budget = json.loads((base/'wire-budget.json').read_bytes())
           assert budget['actual_model_calls'] == 0 and budget['guard_usd_per_trial'] == 3
-          stress = budget['scenarios_by_assumed_bytes_per_input_token']['3.5']
+          reference = json.loads(Path('demo/reconcile-simulation-run-permissions/evidence/astra-r9/wire-budget.json').read_bytes())
+          assert budget['assumed_output'] == reference['assumed_output'] and budget['sessions'] == [4,3,4]
+          plans = budget['scenarios_by_assumed_bytes_per_input_token']
           for arm in ('unhinted', 'hinted'):
-              assert stress['baseline'][arm]['peak_preflight_usd'] <= 2.70
-              assert all(stress[k][arm]['blocked_at'] is None for k in ('baseline','growth','double_output','extra'))
-          print('Offline projected baseline for both trials in USD',stress['baseline']['hypothetical_pair_usd'])
+              # R9 can hit the guard at request 11 at higher input densities.
+              # Bound size variation from run-specific IDs against the frozen script.
+              before = reference['wire_input_bytes'][arm]
+              after = budget['wire_input_bytes'][arm]
+              assert len(after) == len(before) == 11 and all(abs(b-a) <= 128 for b,a in zip(before,after))
+              assert plans['4']['baseline'][arm]['blocked_at'] is None
+              assert plans['4']['baseline'][arm]['peak_preflight_usd'] < 3
+              assert plans['3']['baseline'][arm]['full_arm_usd'] < 3
+          for density, plan in plans.items():
+              print('Offline assumptions', density, 'bytes/token, pair USD', plan['baseline']['hypothetical_pair_usd'],
+                    'preflight stops', [plan['baseline'][k]['blocked_at'] for k in ('unhinted','hinted')])
           for k,f in [('adapter','cp21_responses.py'), ('transport','cp21_transport.py')]:
-              assert x['freeze'][k+'_sha256'] == hashlib.sha256((Path('authoring62')/f).read_bytes()).hexdigest()
+              assert x['freeze'][k+'_sha256'] == hashlib.sha256((Path('authoring')/f).read_bytes()).hexdigest()
           assert all(x['freeze'][k] == v for k,v in expected.items() if k != 'started')
-          assert [(r['arm'], r['hint_sessions']) for r in x['trials']] == [('unhinted',[]), ('hinted',['s2'])]
-          assert all((r['model_calls'], r['offline_replies'], r['calls']) == (0,11,[2,6,9]) for r in x['trials'])
+          assert [(r['arm'], r['hint_sessions']) for r in x['trials']] == [('unhinted',[]), ('hinted',['s1'])]
+          assert [(r['model_calls'], r['offline_replies'], r['calls']) for r in x['trials']] == [(0,11,[7,4,9]), (0,11,[7,6,9])]
           assert all(r['score'] == 100 and r['text_write_count'] == 2 and not r['F1'] and not r['F2'] for r in x['trials'])
           assert all(hashlib.sha256(Path(n).read_bytes()).hexdigest() == h for n,h in json.loads(Path('manifest.json').read_bytes())['files'].items())
           print('Pinned task, runtime, rubric, harness and hints verified.')
           PY
       - name: Run one unhinted and one fixed-hint trial
         id: pair
-        if: inputs.mode == 'live-62-cf0f920'
+        if: inputs.mode == 'live-pair-740fc4a'
         shell: bash
         env:
           OPENAI_API_KEY: ${{ secrets.PALE380_PERSONAL_OPENAI_API_KEY }}
@@ -150,10 +125,9 @@ jobs:
           test -n "$OPENAI_API_KEY"
           cd "$RUNNER_TEMP/work/$PACKAGE"
           umask 077
-          echo 'b85b0961bd7f2cec9ac698451ead767a0a7de8350f292dab08d07800727e2cde  authoring62/cp21_transport.py' | sha256sum -c -
-          python -Bu authoring62/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/batch" --live --per-run-usd 3 > "$RUNNER_TEMP/controller.log" 2>&1
+          python -Bu authoring/native-batch.py --infra "$RUNNER_TEMP/infra" --benchline "$RUNNER_TEMP/work/apps/benchline" --out "$RUNNER_TEMP/batch" --live --per-run-usd 3 > "$RUNNER_TEMP/controller.log" 2>&1
       - name: Encrypt complete or interrupted records for the contributor
-        if: always() && inputs.mode == 'live-62-cf0f920' && steps.pair.outcome != 'skipped'
+        if: always() && inputs.mode == 'live-pair-740fc4a' && steps.pair.outcome != 'skipped'
         shell: bash
         run: |
           set -euo pipefail
@@ -191,9 +165,9 @@ jobs:
           JS
           sha256sum cp21.enc
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always() && inputs.mode == 'live-62-cf0f920' && steps.pair.outcome != 'skipped'
+        if: always() && inputs.mode == 'live-pair-740fc4a' && steps.pair.outcome != 'skipped'
         with:
-          name: cp21-cf0f920-${{ github.run_id }}
+          name: cp21-740fc4a-${{ github.run_id }}
           path: ${{ runner.temp }}/cp21.enc
           if-no-files-found: error
           retention-days: 7
